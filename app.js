@@ -1675,13 +1675,56 @@ function renderDayGroups(node, items, limit, opts = {}) {
 let sheetAgain = null;
 function refreshSheet() {
   if (!sheetAgain || $('#detailSheet').hidden) return;
-  const top = $('#sheetBody').scrollTop;
+  const top = $('#sheetBody').scrollTop, keep = trail;
   sheetAgain();
   $('#sheetBody').scrollTop = top;
+  trail = keep; showBack();
+}
+
+/* ── the way back ─────────────────────────────────────────────────────────── */
+/* Every step from a list or panel into another panel is remembered, so Back
+   retraces it: flight, then its route, then the Routes list where it began.
+   Closing a panel, or picking something on the map itself, starts afresh. */
+let trail = [];
+const VIEW_TITLE = { map:'Map', routes:'Routes', flights:'Flights', hours:'Hours', crew:'Crew', notes:'Notes', data:'Data' };
+
+function here() {
+  const open = !$('#detailSheet').hidden && sheetAgain;
+  const title = $('#sheetBody .sheet-title'), list = $(`#view-${S.view} .scroll`);
+  const name = open && title ? [...title.childNodes].filter(n => !(n.classList && n.classList.contains('tag')))
+    .map(n => n.textContent.trim()).filter(Boolean).join(' ') : VIEW_TITLE[S.view];
+  return { view: S.view, again: open || null, name, top: open ? $('#sheetBody').scrollTop : 0,
+    list: list ? list.scrollTop : 0, route: S.selectedRoute, years: S.mapYears, yearMode: S.yearMode };
+}
+/** Run a step that opens a panel, remembering where it was taken from. */
+function step(open) {
+  const from = here(), before = trail;
+  open();
+  if ($('#detailSheet').hidden) return;
+  /* A panel over the list it came from needs no Back: closing it is enough. */
+  trail = from.again || from.view !== S.view ? [...before, from] : before;
+  showBack();
+}
+function goBack() {
+  const p = trail[trail.length - 1], rest = trail.slice(0, -1);
+  if (!p) return hideSheet();
+  S.selectedRoute = p.route; S.mapYears = p.years; S.yearMode = p.yearMode;
+  drawMap(false);
+  hideSheet();
+  if (p.view !== S.view) switchView(p.view);
+  const list = $(`#view-${p.view} .scroll`);
+  if (list) list.scrollTop = p.list;
+  if (p.again) { p.again(); $('#sheetBody').scrollTop = p.top; trail = rest; showBack(); }
+}
+function showBack() {
+  const p = trail[trail.length - 1];
+  $('#sheetBack').hidden = !p;
+  if (p) { $('#sheetBackTo').textContent = p.name; $('#sheetBack').setAttribute('aria-label', `Back to ${p.name}`); }
 }
 
 function openSheet(html, again = null) {
   sheetAgain = again;
+  trail = []; showBack();
   const s = $('#detailSheet');
   $('#sheetBody').innerHTML = html;
   $('#sheetBody').scrollTop = 0;
@@ -1689,6 +1732,7 @@ function openSheet(html, again = null) {
   s.hidden = false;
 }
 const hideSheet = () => {
+  trail = []; showBack();
   const s = $('#detailSheet');
   s.hidden = true;
   s.style.transform = '';
@@ -1829,7 +1873,7 @@ function showAirportSheet(code) {
         <div class="row-main"><div class="row-title"><span class="iata">${esc(other)}</span> ${esc(apName(other))}</div>
         <div class="freqbar"><i style="width:${(r.count / max * 100).toFixed(1)}%"></i></div></div>
         <div class="row-num">${fmtInt(r.count)}<small>legs</small></div></button>`;
-    }).join('')}</div>`);
+    }).join('')}</div>`, () => showAirportSheet(code));
 }
 
 /** Who someone flies with, and how often. */
@@ -1858,8 +1902,8 @@ function showPersonSheet(key) {
     ])}</div>
     <div class="row-btns">
       <button class="btn-primary" data-act="filter-person" data-key="${esc(key)}">Filter app to this person</button>
-      <button class="btn-ghost" data-act="overlap-person" data-key="${esc(key)}">Add to overlap</button>
-      <button class="btn-ghost" data-act="rename-person" data-key="${esc(key)}">Rename / merge</button>
+      <button class="btn-action" data-act="overlap-person" data-key="${esc(key)}">Add to overlap</button>
+      <button class="btn-action" data-act="rename-person" data-key="${esc(key)}">Rename / merge</button>
     </div>
     <h2 class="section-h">Flew most with</h2>
     <div class="list">${mates.length ? mates.map(([k, n]) => `
@@ -1867,7 +1911,7 @@ function showPersonSheet(key) {
         <div class="row-main"><div class="row-title">${esc(personName(k))}</div>
         <div class="freqbar"><i style="width:${(n / max * 100).toFixed(1)}%"></i></div></div>
         <div class="row-num">${fmtInt(n)}<small>legs</small></div></button>`).join('')
-      : '<div class="nothing">No crew data on these flights.</div>'}</div>`);
+      : '<div class="nothing">No crew data on these flights.</div>'}</div>`, () => showPersonSheet(key));
 }
 
 function showFlightSheet(id) {
@@ -2389,7 +2433,7 @@ function switchView(name) {
   S.view = name;
   $$('.view').forEach(v => v.classList.toggle('is-active', v.id === 'view-' + name));
   $$('#tabbar button').forEach(b => b.classList.toggle('is-active', b.dataset.view === name));
-  $('#viewTitle').textContent = { map:'Map', routes:'Routes', flights:'Flights', hours:'Hours', crew:'Crew', notes:'Notes', data:'Data' }[name];
+  $('#viewTitle').textContent = VIEW_TITLE[name];
   if (name === 'map' && map) setTimeout(() => map.invalidateSize(), 60);
   if (name !== 'map') hideSheet();
 }
@@ -2560,7 +2604,7 @@ function wireEvents() {
       ev.stopPropagation();                       // don't also open the row's sheet
       const id = mark.dataset.noteFor;
       const mine = notesFor(id);
-      if (mine.length) showNotesSheet(id); else openNoteEditor(id);
+      if (mine.length) step(() => showNotesSheet(id)); else openNoteEditor(id);
       return;
     }
     const noteRow = ev.target.closest('[data-note]');
@@ -2576,26 +2620,31 @@ function wireEvents() {
     const route = ev.target.closest('[data-route]');
     if (route) {
       const fromList = S.view !== 'map';
-      if (fromList) { showAllYears(); switchView('map'); }
-      selectRoute(route.dataset.route, fromList);
+      step(() => {
+        if (fromList) { showAllYears(); switchView('map'); }
+        selectRoute(route.dataset.route, fromList);
+      });
       renderRoutes();
       return;
     }
 
     const ap = ev.target.closest('[data-airport]');
-    if (ap) { if (S.view !== 'map') showAllYears(); showAirportSheet(ap.dataset.airport); switchView('map'); return; }
+    if (ap) {
+      step(() => { if (S.view !== 'map') showAllYears(); switchView('map'); showAirportSheet(ap.dataset.airport); });
+      return;
+    }
 
     const per = ev.target.closest('[data-person]');
-    if (per) { showPersonSheet(per.dataset.person); return; }
+    if (per) { step(() => showPersonSheet(per.dataset.person)); return; }
 
     const fl = ev.target.closest('[data-flight]');
-    if (fl) { showFlightSheet(fl.dataset.flight); return; }
+    if (fl) { step(() => showFlightSheet(fl.dataset.flight)); return; }
 
     const du = ev.target.closest('[data-duty]');
-    if (du) { showNotesSheet(du.dataset.duty); return; }
+    if (du) { step(() => showNotesSheet(du.dataset.duty)); return; }
 
     const pe = ev.target.closest('[data-period]');
-    if (pe) { showPeriodSheet(pe.dataset.period); return; }
+    if (pe) { step(() => showPeriodSheet(pe.dataset.period)); return; }
 
     const act = ev.target.closest('[data-act]');
     if (!act) return;
@@ -2622,6 +2671,7 @@ function wireEvents() {
     }
   });
 
+  $('#sheetBack').addEventListener('click', goBack);
   /* tap the handle still closes — but not when the tap was the end of a drag */
   $('#sheetGrab').addEventListener('click', () => {
     const s = $('#detailSheet');
@@ -3117,10 +3167,10 @@ function renderNoteFolderCard() {
     box.innerHTML = dir
       ? `<div class="kv"><span>Notes folder</span><b>${esc(dir.name)}</b></div>
          <p class="hint">Every change is written to <code>notes.json</code> in that folder.</p>
-         <div class="row-btns"><button class="btn-ghost" data-act="forget-folder">Use device storage only</button>
-         <button class="btn-ghost" data-act="pick-folder">Change folder</button></div>`
+         <div class="row-btns"><button class="btn-action" data-act="forget-folder">Use device storage only</button>
+         <button class="btn-action" data-act="pick-folder">Change folder</button></div>`
       : `<p class="hint">Notes are held in this device's private storage. You can also appoint a folder, and every change will be mirrored to <code>notes.json</code> inside it.</p>
-         <div class="row-btns"><button class="btn-ghost" data-act="pick-folder">Appoint a folder…</button></div>`;
+         <div class="row-btns"><button class="btn-action" data-act="pick-folder">Appoint a folder…</button></div>`;
   });
 }
 
@@ -3421,7 +3471,7 @@ async function restoreBackup(file) {
    VERSION in sw.js in step: the service worker cannot import, and its cache
    name is what makes installed copies pick a release up. CHANGELOG.md lists
    both against each entry. */
-const APP_VERSION = '0.17.0-beta';
+const APP_VERSION = '0.18.0-beta';
 
 async function boot() {
   try {

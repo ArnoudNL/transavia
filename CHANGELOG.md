@@ -13,6 +13,18 @@ The service worker cache version (`VERSION` in `sw.js`) is bumped with every
 release so installed copies pick the release up; it is listed against each
 entry below.
 
+## [0.18.0-beta] — 2026-12-27 · sw v22
+
+### Added
+- **A Back button in the panels**, naming where it leads. From a flight it returns
+  to its route, and from there to the list the route was chosen from, at the same
+  place in that list.
+
+### Changed
+- Every control that adds or changes something is magenta: note markers, import,
+  export, rename and overlap. A filled note marker means there are notes. Deleting
+  stays red; buttons that only show, close or go back stay navy.
+
 ## [0.17.0-beta] — 2026-12-27 · sw v21
 
 ### Added

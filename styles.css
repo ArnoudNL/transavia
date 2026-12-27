@@ -7,7 +7,7 @@
    hues and validated for colour-vision deficiency:
      · route frequency  → sequential green ramp (magnitude, one hue)
      · selection        → navy #140d8a  (ΔE 29–54 vs every ramp step, deutan)
-     · fuchsia #e20076  → reserved for primary actions only, as on the site
+     · fuchsia #e20076  → every control that adds or changes something
    ========================================================================== */
 
 :root{
@@ -357,13 +357,16 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .section-h{font-size:20px;line-height:32px;font-weight:var(--w-bold);color:var(--text-primary);margin:28px 0 12px}
 
 /* ── buttons ─────────────────────────────────────────────────────── */
-.btn-primary,.btn-ghost,.btn-danger{
+.btn-primary,.btn-ghost,.btn-action,.btn-danger{
   min-height:48px;padding:12px 24px;border-radius:var(--r-full);
   font-size:16px;line-height:24px;font-weight:var(--w-bold);
   display:inline-flex;align-items:center;justify-content:center;transition:.15s
 }
 .btn-primary{background:var(--fuchsia);color:#fff}
 .btn-primary:active{background:var(--fuchsia-accent)}
+/* Adds or changes something, beside or below the primary action. */
+.btn-action{background:var(--canvas);border:1px solid var(--fuchsia);color:var(--fuchsia)}
+.btn-action:active{background:var(--fuchsia);color:#fff}
 .btn-ghost{background:var(--canvas);border:1px solid var(--navy-subtle);color:var(--navy)}
 .btn-ghost:active{background:var(--surface-3)}
 .btn-danger{background:var(--canvas);border:1px solid var(--error-border);color:var(--error)}
@@ -427,11 +430,11 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .filedrop{
   display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:16px;
   padding:32px 20px;border-radius:var(--r-4);
-  border:1.5px dashed var(--border);background:var(--canvas-2);
+  border:1.5px dashed var(--fuchsia);background:var(--canvas-2);
   text-align:center;cursor:pointer
 }
-.filedrop:active{background:var(--green-surface);border-color:var(--green)}
-.filedrop svg{width:28px;height:28px;color:var(--green);margin-bottom:4px}
+.filedrop:active{background:var(--canvas);border-color:var(--fuchsia)}
+.filedrop svg{width:28px;height:28px;color:var(--fuchsia);margin-bottom:4px}
 .filedrop strong{font-size:16px;line-height:24px;font-weight:var(--w-bold)}
 .filedrop span{font-size:12px;line-height:18px;color:var(--text-tertiary)}
 #fileInput{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
@@ -528,14 +531,14 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .note-mark{
   flex:0 0 auto;display:inline-flex;align-items:center;gap:3px;
   padding:6px 9px;border-radius:var(--r-full);
-  border:1px solid var(--border);background:var(--canvas);color:var(--text-tertiary);
+  border:1px solid var(--fuchsia);background:var(--canvas);color:var(--fuchsia);
   align-self:flex-start
 }
 .note-mark svg{width:15px;height:15px}
 .note-mark .note-plus{font-size:13px;line-height:1;font-weight:var(--w-bold)}
 .note-mark .note-count{font-size:12px;line-height:1;font-weight:var(--w-bold)}
-.note-mark:active{background:var(--surface-3)}
-.note-mark.has-notes{border-color:var(--green);background:var(--green-surface);color:var(--green-dark)}
+/* Outlined: add a note. Filled: there are notes. */
+.note-mark.has-notes,.note-mark:active{background:var(--fuchsia);color:#fff}
 
 .note-row{align-items:flex-start}
 .note-text{
@@ -563,7 +566,7 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .export-row:first-of-type{padding-top:4px}
 .export-label{font-size:14px;line-height:20px;font-weight:var(--w-bold);min-width:56px}
 .export-row .row-btns{margin-top:0;gap:8px}
-.export-row .btn-ghost{min-height:40px;padding:9px 16px;font-size:14px}
+.export-row .btn-action{min-height:40px;padding:9px 16px;font-size:14px}
 
 /* ── limits and backup ───────────────────────────────────────────── */
 #hoursStats[hidden],#hoursList[hidden],#hoursNote[hidden]{display:none}
@@ -577,5 +580,15 @@ input[type=date]{font-variant-numeric:tabular-nums}
 /* ── notes: suggestions, and notes on a flight ───────────────────── */
 #noteSuggest mark{background:var(--green-surface);color:inherit;border-radius:3px}
 #noteSuggest .btn-ghost{margin:12px 0 4px}
-.suggest-plus{font-size:24px;line-height:28px;color:var(--navy);padding-left:8px}
+.suggest-plus{font-size:24px;line-height:28px;color:var(--fuchsia);padding-left:8px}
 .flight-note{margin:12px 0}
+
+/* ── back, in the detail sheet ───────────────────────────────────── */
+.sheet-back{
+  flex:0 0 auto;align-self:flex-start;display:flex;align-items:center;gap:4px;max-width:calc(100% - 28px);
+  min-height:44px;margin:-6px 14px 0 12px;padding:0 10px 0 4px;
+  font-size:16px;line-height:24px;font-weight:var(--w-bold);color:var(--navy)
+}
+.sheet-back[hidden]{display:none}
+.sheet-back svg{width:22px;height:22px;flex:none}
+.sheet-back span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

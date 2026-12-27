@@ -216,19 +216,19 @@
         <div class="export-row">
           <span class="export-label">Roster</span>
           <div class="row-btns">
-            <button class="btn-ghost" data-export="roster:html">HTML</button>
-            <button class="btn-ghost" data-export="roster:txt">TXT</button>
-            <button class="btn-ghost" data-export="roster:json">JSON</button>
-            <button class="btn-ghost" data-export="roster:csv">CSV</button>
+            <button class="btn-action" data-export="roster:html">HTML</button>
+            <button class="btn-action" data-export="roster:txt">TXT</button>
+            <button class="btn-action" data-export="roster:json">JSON</button>
+            <button class="btn-action" data-export="roster:csv">CSV</button>
           </div>
         </div>
         <div class="export-row">
           <span class="export-label">Notes</span>
           <div class="row-btns">
-            <button class="btn-ghost" data-export="notes:html">HTML</button>
-            <button class="btn-ghost" data-export="notes:txt">TXT</button>
-            <button class="btn-ghost" data-export="notes:json">JSON</button>
-            <button class="btn-ghost" data-export="notes:csv">CSV</button>
+            <button class="btn-action" data-export="notes:html">HTML</button>
+            <button class="btn-action" data-export="notes:txt">TXT</button>
+            <button class="btn-action" data-export="notes:json">JSON</button>
+            <button class="btn-action" data-export="notes:csv">CSV</button>
           </div>
         </div>
       </div>
@@ -334,6 +334,10 @@
 <!-- ══════════════ DETAIL SHEET ══════════════ -->
 <div class="sheet" id="detailSheet" hidden>
   <div class="sheet-grab" id="sheetGrab" aria-label="Drag down to close"></div>
+  <button class="sheet-back" id="sheetBack" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span id="sheetBackTo"></span>
+  </button>
   <div class="sheet-body" id="sheetBody"></div>
 </div>
 

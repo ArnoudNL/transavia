@@ -16,15 +16,15 @@ colour, radius, shadow and type scales, read straight off the live site:
 |---|---|
 | Product green | `#00ab61` (dark `#047c42`, darkest `#02391e`) |
 | Navy | `#140d8a` (accent `#0b074c`, subtle `#625db1`) |
-| Fuchsia | `#e20076` — primary actions only, exactly as on the site |
+| Fuchsia | `#e20076` — every control that adds or changes something |
 | Champagne | `#f8f0e9` — used for landmass on the map |
 | Ink | `#222` / `#444` / `#6a6a6a` / `#b0b0b0` |
 | Canvas | `#fff` / `#f7f7f7`, cards `16px` radius + `0 1px 2px rgba(34,34,34,.05)` |
 | Weights | 400 and 600 — the only two the system defines |
 | Type scale | heading 24/36 · 20/32, body 18/28 · 16/24 · 14/20 · 12/18 |
 
-Buttons are full pills: fuchsia filled for the primary action, white with a navy
-outline for secondary — the same hierarchy as the booking flow.
+Buttons are full pills: fuchsia filled for the primary action, fuchsia outline for
+any other that adds or changes something, navy outline for the rest, red to delete.
 
 **The typeface is Söhne**, which Transavia licenses from Klim Type Foundry. It is
 *not* bundled here, because redistributing a commercial font file isn't ours to
