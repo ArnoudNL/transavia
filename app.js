@@ -1348,8 +1348,9 @@ function applyTiles() {
     else if (!map.hasLayer(layers.base)) layers.base.addTo(map);
   }
   if (S.tiles && !layers.tiles) {
-    layers.tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd', maxZoom: 11, attribution: '© OpenStreetMap · © CARTO',
+    layers.tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 11, className: 'osm-tiles',
+      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
     });
     layers.tiles.addTo(map);
     layers.tiles.bringToBack();
@@ -3032,7 +3033,7 @@ async function importAny(fileList) {
    VERSION in sw.js in step: the service worker cannot import, and its cache
    name is what makes installed copies pick a release up. CHANGELOG.md lists
    both against each entry. */
-const APP_VERSION = '0.15.0-beta';
+const APP_VERSION = '0.15.1-beta';
 
 async function boot() {
   try {

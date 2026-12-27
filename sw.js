@@ -2,13 +2,12 @@
    Transavia Roster — service worker
    Precaches the whole app shell (including the PDF parser and the offline
    world outline) so the app opens and imports rosters with no network at all.
-   Map tiles, when the user turns them on, are cached opportunistically.
+   Map tiles, when the user turns them on, are left to the browser's own HTTP
+   cache: OpenStreetMap's tile policy asks for its cache headers to be honoured.
    ========================================================================== */
 
-const VERSION    = 'v18';
+const VERSION    = 'v19';
 const SHELL      = `roster-atlas-shell-${VERSION}`;
-const TILES      = `roster-atlas-tiles-${VERSION}`;
-const TILE_LIMIT = 700;
 
 const SHELL_FILES = [
   './',
@@ -44,46 +43,17 @@ self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
     await Promise.all(keys
-      .filter(k => k.startsWith('roster-atlas-') && k !== SHELL && k !== TILES)
+      .filter(k => k.startsWith('roster-atlas-') && k !== SHELL)
       .map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
-
-/** Keep the tile cache from growing without bound (FIFO). */
-async function trimCache(name, max) {
-  const cache = await caches.open(name);
-  const keys = await cache.keys();
-  if (keys.length <= max) return;
-  await Promise.all(keys.slice(0, keys.length - max).map(k => cache.delete(k)));
-}
 
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-
-  /* Map tiles — cache first, then network, bounded. Only reached when the user
-     has explicitly switched online tiles on. */
-  if (/basemaps\.cartocdn\.com|tile\.openstreetmap\.org/.test(url.hostname)) {
-    event.respondWith((async () => {
-      const cache = await caches.open(TILES);
-      const hit = await cache.match(req);
-      if (hit) return hit;
-      try {
-        const res = await fetch(req);
-        if (res && (res.ok || res.type === 'opaque')) {
-          cache.put(req, res.clone());
-          trimCache(TILES, TILE_LIMIT);
-        }
-        return res;
-      } catch (err) {
-        return new Response('', { status: 504, statusText: 'Offline — tile not cached' });
-      }
-    })());
-    return;
-  }
 
   if (url.origin !== self.location.origin) return;   // never touch anything else
 

@@ -13,6 +13,18 @@ The service worker cache version (`VERSION` in `sw.js`) is bumped with every
 release so installed copies pick the release up; it is listed against each
 entry below.
 
+## [0.15.1-beta] — 2026-12-27 · sw v19
+
+### Fixed
+- **Online map tiles showed "API KEY REQUIRED".** CARTO no longer serves its
+  tiles without a key. They now come from OpenStreetMap, which needs none, and
+  are muted so the routes still stand out.
+
+### Changed
+- The service worker no longer keeps its own copy of map tiles; the browser's
+  cache does that, following OpenStreetMap's tile policy. Tiles saved by earlier
+  versions are removed on update. Offline, use the bundled vector map.
+
 ## [0.15.0-beta] — 2026-08-02 · sw v18
 
 ### Changed

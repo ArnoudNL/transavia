@@ -97,7 +97,7 @@ against the printed roster before relying on them.
 | `styles.css` | Transavia-styled UI, iPhone safe-area aware |
 | `app.js` | Roster parser, IndexedDB layer, map, analytics |
 | `manifest.json` | PWA manifest (standalone, icons) |
-| `sw.js` | Service worker — precaches the shell, caches map tiles |
+| `sw.js` | Service worker — precaches the shell |
 | `LICENSE`, `CHANGELOG.md` | MIT licence and release history |
 | `vendor/` | Leaflet 1.9.4 and pdf.js 3.11 (legacy build), served locally |
 | `data/airports.json` | 9,753 IATA airports — coordinates, time zone, closed flag |

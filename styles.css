@@ -198,6 +198,8 @@ em{font-style:normal;font-weight:var(--w-bold)}
 .leaflet-control-attribution{background:hsla(0,0%,100%,.8)!important;color:var(--text-tertiary)!important;font-size:10px}
 .leaflet-control-attribution a{color:var(--text-secondary)!important}
 .leaflet-control-zoom{display:none}
+/* OpenStreetMap's tiles are colourful; mute them so the routes stand out. */
+.leaflet-tile-pane .osm-tiles{filter:grayscale(.85) brightness(1.08) contrast(.85)}
 .ap-label{
   font-size:11px;line-height:14px;font-weight:var(--w-bold);color:var(--text-secondary);
   text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 6px #fff,0 0 6px #fff;
