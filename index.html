@@ -33,6 +33,7 @@
     <h1 id="viewTitle">Map</h1>
     <p id="filterSummary" class="filter-summary">All data</p>
   </div>
+  <button class="time-pill" id="btnTimes">UTC</button>
   <button class="btn-icon" id="openFilters" aria-label="Open filters">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M7 12h10M10 18h4" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none"/></svg>
     <span class="badge" id="filterBadge" hidden>0</span>
@@ -109,7 +110,7 @@
   <section class="view" id="view-flights">
     <div class="scroll">
       <div class="toolbar">
-        <input type="search" id="flightSearch" placeholder="Flight no, airport, crew…" autocomplete="off" autocorrect="off" spellcheck="false">
+        <input type="search" id="flightSearch" placeholder="Flight, airport, crew, hotel…" autocomplete="off" autocorrect="off" spellcheck="false">
         <div class="segmented" id="flightKind" role="tablist" aria-label="Show">
           <button class="is-on" data-kind="flights">Flights</button>
           <button data-kind="duties">Ground duties</button>

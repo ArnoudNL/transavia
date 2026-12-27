@@ -247,12 +247,37 @@ function rosterInstant(dateStr, timeStr) {
   if ([y, m, d, hh, mm].some(n => !isFinite(n))) return null;
   return Date.UTC(y, m - 1, d, hh, mm);
 }
-/** Format a UTC instant as wall-clock time at an airport. */
-function localAt(ts, code) {
-  const tz = apTz(code);
-  if (ts == null || !tz) return null;
-  return new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: tz }).format(ts);
+/** One roster time, in UTC or on the station's own clock as the header switch
+ *  says. `shift` counts days away from `base`, the day it is listed under. An
+ *  airport without a known zone stays in UTC, and is labelled so. */
+function clock(date, time, code, base = date, local = S.localTime) {
+  const ts = rosterInstant(date, time);
+  if (ts == null) return time ? { t: time, zone: 'UTC', shift: 0 } : null;
+  const tz = local ? apTz(code) : null;
+  const d = new Date(ts + (tz ? tzOffset(ts, tz) : 0)).toISOString();
+  return { t: d.slice(11, 16), zone: tz ? 'local' : 'UTC',
+    shift: Math.round((parseIso(d.slice(0, 10)) - parseIso(base)) / 86400000) };
 }
+const clockHTML = c => esc(c.t) + (c.shift ? `<sup>${c.shift > 0 ? '+' : '−'}${Math.abs(c.shift)}</sup>` : '');
+/** "09:00–11:30 local"; each time carries its own label when they differ. */
+function spanHTML(...clocks) {
+  const cs = clocks.filter(Boolean);
+  if (!cs.length) return '';
+  const same = cs.every(c => c.zone === cs[0].zone);
+  return `<span class="times">${cs.map(c => clockHTML(c) + (same ? '' : ' ' + c.zone)).join('–')}${same ? ' ' + cs[0].zone : ''}</span>`;
+}
+/** For the detail panel: the chosen clock first, the other one beside it. */
+function bothHTML(date, time, code, base) {
+  const c = clock(date, time, code, base), o = clock(date, time, code, base, !S.localTime);
+  return !c ? '—' : clockHTML(c) + ` <small>${c.zone}${o && o.zone !== c.zone ? ` (${clockHTML(o)} ${o.zone})` : ''}</small>`;
+}
+const legDep = f => clock(f.depDate || f.date, f.dep, f.from, f.date);
+const legArr = f => clock(f.arrDate || f.date, f.arr, f.to, f.date);
+const dutySpan = d => {
+  const over = d.start && d.end && d.end < d.start;
+  return spanHTML(clock(d.date, d.start, d.from),
+    clock(over ? iso(addDays(parseIso(d.date), 1)) : d.date, d.end, d.to || d.from, d.date));
+};
 const MAXDUR = 20 * 3600000;
 
 /** Block time (off blocks -> on blocks) in minutes, or null when unknowable. */
@@ -628,7 +653,10 @@ function parseRoster(lines) {
     }
     if (mode === 'hotel') {
       const m = /^(\d{2})([A-Z]{3})(\d{2})\s*-\s*(\d{2})([A-Z]{3})(\d{2})\s+(.+)$/.exec(s);
-      if (m) { const d = noteDate(m[1], m[2], m[3]); if (d) res.hotels.push({ date: d, text: m[7] }); }
+      if (m) { const d = noteDate(m[1], m[2], m[3]); const to = noteDate(m[4], m[5], m[6]);
+        if (d && to) res.hotels.push({ date: d, to, text: m[7], more: 0 }); }
+      else if (/^\d{2}[A-Z]{3}\d{2}\b/.test(s)) res.hotelMiss = true;
+      else if (res.hotels.length && res.hotels.at(-1).more++ < 3) res.hotels.at(-1).text += ' ' + s;   // wrapped line
       continue;
     }
     if (mode !== 'roster') continue;
@@ -708,6 +736,8 @@ function parseRoster(lines) {
       openLeg = null;
     }
   }
+
+  if (res.hotelMiss) res.warnings.push('Some lines in the Hotels section could not be read.');
 
   /* attach crew composition + day notes to the legs */
   const byFlight = res.crewByFlight || new Map();
@@ -896,7 +926,9 @@ async function importFiles(fileList) {
   const dMap = new Map(existingDuties.map(d => [d.id, d]));
   const pMap = new Map(existingPeople.map(p => [p.key, p]));
 
-  let totalNew = 0, totalMerged = 0;
+  const hMap = new Map((await metaGet('hotels', [])).map(h => [h.id, h]));
+
+  let totalNew = 0, totalMerged = 0, totalHotels = 0;
   const sources = [];
 
   for (const file of fileList) {
@@ -965,7 +997,14 @@ async function importFiles(fileList) {
           r.sources = [...new Set([...(r.sources || []), file.name])];
         } else { dMap.set(id, { ...d, id, owners: d.owner ? [d.owner] : [], sources: [file.name] }); dNew++; }
       }
-      totalNew += neu; totalMerged += merged;
+      /* One stay per roster owner and pair of dates; the latest import wins. */
+      let hNew = 0;
+      for (const { date, to, text } of parsed.hotels) {
+        const id = `${parsed.ownerKey || '?'}|${date}|${to}`;
+        if (!hMap.has(id)) hNew++;
+        hMap.set(id, { id, owner: parsed.ownerKey || null, date, to, text });
+      }
+      totalNew += neu; totalMerged += merged; totalHotels += hNew;
 
       sources.push({
         id: `${file.name}|${file.size}`, name: file.name, size: file.size,
@@ -984,6 +1023,7 @@ async function importFiles(fileList) {
           : '') +
         `<br><span class="ok">${fmtInt(neu)} new leg${neu === 1 ? '' : 's'}</span>` +
         ` · ${fmtInt(dNew)} ground dut${dNew === 1 ? 'y' : 'ies'}` +
+        (hNew ? ` · ${fmtInt(hNew)} hotel stay${hNew === 1 ? '' : 's'}` : '') +
         (merged ? ` · ${fmtInt(merged)} already known` : '') +
         (parsed.crewRows ? `<br>${fmtInt(parsed.crewRows)} crew-composition rows → ${fmtInt(parsed.people.size)} people` : '');
       head.dataset.file = file.name;                       // so note matches can be added below
@@ -1000,6 +1040,7 @@ async function importFiles(fileList) {
   await putAll('flights', [...fMap.values()]);
   await putAll('duties', [...dMap.values()]);
   await putAll('sources', sources);
+  if (hMap.size) await metaSet('hotels', [...hMap.values()]);
 
   await loadData();
 
@@ -1023,6 +1064,7 @@ async function importFiles(fileList) {
   refreshAll();
   toast(totalNew
     ? `${fmtInt(totalNew)} flights imported${relinked.linked ? ` · ${fmtInt(relinked.linked)} notes linked` : ''}`
+    : totalHotels ? `${fmtInt(totalHotels)} hotel stay${totalHotels === 1 ? '' : 's'} added`
     : 'Nothing new — already up to date');
 }
 
@@ -1035,6 +1077,8 @@ const S = {
   view: 'map', selectedRoute: null, tiles: false, labels: true,
   mapYears: null,               // [from, to] on the map's year bar; null: every year
   yearMode: 'range',            // or 'one'
+  localTime: false,             // station time instead of the roster's UTC
+  hotels: [], hotelDays: new Map(),   // stays, and date -> stays covering that night
   routeSort: 'count', flightLimit: 200, hoursMode: 'month', flightKind: 'flights',
   codeOverrides: {},            // code -> true/false, only where the user disagrees
 };
@@ -1102,8 +1146,19 @@ async function loadData() {
 
   await loadNotes();
 
+  S.hotels = await metaGet('hotels', []);
+  S.hotelDays = new Map();
+  for (const h of S.hotels) {
+    let d = h.date;                                  // every night, not the morning of leaving
+    for (let i = 0; i < 60 && (i === 0 || d < h.to); i++) {
+      if (!S.hotelDays.has(d)) S.hotelDays.set(d, []);
+      S.hotelDays.get(d).push(h);
+      d = iso(addDays(parseIso(d), 1));
+    }
+  }
+
   const saved = await metaGet('ui', null);
-  if (saved) { S.tiles = !!saved.tiles; S.labels = saved.labels !== false; }
+  if (saved) { S.tiles = !!saved.tiles; S.labels = saved.labels !== false; S.localTime = !!saved.localTime; }
   /* Older builds stored a flat list of excluded codes. Carry those choices
      forward as explicit overrides — but only where they still say something
      the published classification doesn't already, so the list doesn't fossilise
@@ -1118,7 +1173,7 @@ async function loadData() {
     await metaSet('codeOverrides', S.codeOverrides);
   }
 }
-const saveUi = () => metaSet('ui', { tiles: S.tiles, labels: S.labels });
+const saveUi = () => metaSet('ui', { tiles: S.tiles, labels: S.labels, localTime: S.localTime });
 
 /* ── 8. filtering & aggregation ─────────────────────────────────────────── */
 
@@ -1590,12 +1645,15 @@ function noteMarkHTML(activityId) {
   </button>`;
 }
 
+/** Facts on one line that wraps only between two facts, never inside one. */
+const factsHTML = list => list.map((x, i) => `<span class="fact">${x}${i < list.length - 1 ? ' ·' : ''}</span>`).join(' ');
+
 function flightRowHTML(f, opts = {}) {
-  const times = [f.dep, f.arr].filter(Boolean).join('–') || (f.ci ? 'C/I ' + f.ci : '');
+  const times = spanHTML(legDep(f), legArr(f)) || (f.ci ? 'C/I ' + spanHTML(clock(f.date, f.ci, f.from)) : '');
+  const facts = [esc(f.flightNo), esc(f.ac || ''), (f.crew || []).length ? `${f.crew.length} crew` : ''].filter(Boolean);
   const tags = [];
   if (f.passive) tags.push('<span class="tag pax">pax</span>');
   if (opts.showDate) tags.push(`<span class="tag">${esc(fmtShort(f.date))}</span>`);
-  const crewN = (f.crew || []).length;
 
   /* Spell the airports out, as the Routes tab does — a bare IATA pair is not
      much use for anywhere you only visited once. Suppressed when neither end
@@ -1615,7 +1673,8 @@ function flightRowHTML(f, opts = {}) {
       <div class="row-title"><span class="iata">${esc(f.from)}</span><span class="arrow">→</span>
         <span class="iata">${esc(f.to || '??')}</span>${tags.join('')}</div>
       ${cities ? `<div class="row-sub cities">${cities}</div>` : ''}
-      <div class="row-sub">${esc(f.flightNo)} · <span class="times">${esc(times)}</span>${f.ac ? ' · ' + esc(f.ac) : ''}${crewN ? ` · ${crewN} crew` : ''}</div>
+      <div class="row-sub">${factsHTML(facts)}</div>
+      ${times ? `<div class="row-sub">${times}</div>` : ''}
     </div>
     <div class="row-num">${metric}</div>
     ${noteMarkHTML(f.id)}
@@ -1628,7 +1687,7 @@ const DUTY_LABEL = { PIC: 'Taxi', HTR: 'Taxi', TAX: 'Taxi' };
 const dutyLabel = code => DUTY_LABEL[code] || codeMeaning(code) || null;
 
 function dutyRowHTML(d) {
-  const t = [d.start, d.end].filter(Boolean).join('–');
+  const t = dutySpan(d);
   const label = dutyLabel(d.code);
   const named = c => { const n = apName(c); return n && n !== c ? n : null; };
   const where = [d.from, d.to].filter(Boolean);
@@ -1637,11 +1696,22 @@ function dutyRowHTML(d) {
     <div class="row-main">
       <div class="row-title">${esc(label || d.code)}${label ? ` <span class="tag">${esc(d.code)}</span>` : ''} <span class="tag duty">duty</span></div>
       ${cities ? `<div class="row-sub cities">${esc(cities)}</div>` : ''}
-      <div class="row-sub">${esc(where.join(' → ') || '—')}${t ? ' · ' : ''}<span class="times">${esc(t)}</span></div>
+      <div class="row-sub">${factsHTML([esc(where.join(' → ') || '—'), t].filter(Boolean))}</div>
     </div>
     ${noteMarkHTML(d.id)}
   </div>`;
 }
+
+/** Stays on a night, for whoever's roster the day's items came from. */
+const hotelsFor = (date, items) => (S.hotelDays.get(date) || []).filter(h =>
+  !h.owner || items.some(x => (x.owners || []).some(o => alias(o) === alias(h.owner))));
+const stayText = h => {
+  const n = Math.round((parseIso(h.to) - parseIso(h.date)) / 86400000);
+  return `${esc(fmtShort(h.date))} → ${esc(fmtShort(h.to))}${n > 0 ? ` · ${n} night${n === 1 ? '' : 's'}` : ''}`;
+};
+const hotelRowsHTML = (date, items) => hotelsFor(date, items).map(h => `<div class="hotel-row">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6v12M3 15h18v3M21 15v-2.5a3 3 0 00-3-3h-7V15M7 12.2a1.6 1.6 0 100-3.2 1.6 1.6 0 000 3.2z" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <div><b>Hotel</b> ${esc(h.text)}<small>${stayText(h)}</small></div></div>`).join('');
 
 /** Group flight/duty records into day sections, newest first. */
 function groupByDay(items, limit) {
@@ -1663,7 +1733,7 @@ function renderDayGroups(node, items, limit, opts = {}) {
     const note = list.find(x => x.note);
     return `<div class="daygroup">
       <div class="dayhead">${esc(fmtDay(date))}${note ? `<small>${esc(note.note)}</small>` : ''}</div>
-      <div class="list">${list.map(x => x.flightNo ? flightRowHTML(x) : dutyRowHTML(x)).join('')}</div>
+      <div class="list">${list.map(x => x.flightNo ? flightRowHTML(x) : dutyRowHTML(x)).join('')}</div>${hotelRowsHTML(date, list)}
     </div>`;
   }).join('');
   return { shown, total };
@@ -1919,18 +1989,19 @@ function showFlightSheet(id) {
   if (!f) return;
   const crew = (f.crew || []).slice().sort((a, b) => (isOwner(b) ? 1 : 0) - (isOwner(a) ? 1 : 0));
   const mine = notesFor(id);
-  const locDep = localAt(rosterInstant(f.date, f.dep), f.from);
-  const locArr = localAt(rosterInstant(f.arrDate || f.date, f.arr), f.to);
+  const arrDate = f.arrDate || f.date;
+  const coDate = f.co && f.arr && f.co < f.arr ? iso(addDays(parseIso(arrDate), 1)) : arrDate;
   openSheet(`
     <div class="sheet-title"><span class="iata">${esc(f.from)}</span><span class="arrow">→</span><span class="iata">${esc(f.to || '??')}</span></div>
     <p class="sheet-sub">${esc(f.flightNo)} · ${esc(fmtDay(f.date))}${f.ac ? ' · ' + esc(f.ac) : ''}</p>
     <div class="row-btns flight-note">${addNoteButton(id, mine.length)}</div>
     ${mine.length ? `<div class="list">${mine.map(noteItemHTML).join('')}</div>` : ''}
     ${f.note ? `<div class="kv"><span>Roster note</span><b>${esc(f.note)}</b></div>` : ''}
-    <div class="kv"><span>Check-in</span><b>${esc(f.ci || '—')}</b></div>
-    <div class="kv"><span>Off blocks</span><b>${esc(f.dep || '—')}${locDep ? ` <small>(${esc(locDep)} local ${esc(f.from)})</small>` : ''}</b></div>
-    <div class="kv"><span>On blocks</span><b>${esc(f.arr || '—')}${f.arrDate !== f.date ? ' <small>+1</small>' : ''}${locArr ? ` <small>(${esc(locArr)} local ${esc(f.to)})</small>` : ''}</b></div>
-    <div class="kv"><span>Check-out</span><b>${esc(f.co || '—')}</b></div>
+    <div class="kv"><span>Check-in</span><b>${bothHTML(f.date, f.ci, f.from, f.date)}</b></div>
+    <div class="kv"><span>Off blocks</span><b>${bothHTML(f.depDate || f.date, f.dep, f.from, f.date)}</b></div>
+    <div class="kv"><span>On blocks</span><b>${bothHTML(arrDate, f.arr, f.to, f.date)}</b></div>
+    <div class="kv"><span>Check-out</span><b>${bothHTML(coDate, f.co, f.to, f.date)}</b></div>
+    ${hotelsFor(f.date, [f]).map(h => `<div class="kv"><span>Hotel</span><b>${esc(h.text)}<br><small>${stayText(h)}</small></b></div>`).join('')}
     <div class="kv"><span>Block time</span><b>${fmtHM(legBlock(f))}</b></div>
     <div class="kv"><span>Distance</span><b>${f.km ? fmtInt(f.km) + ' km' : '—'}</b></div>
     ${f.tags && f.tags.length ? `<div class="kv"><span>Codes</span><b>${esc(f.tags.join(' '))}</b></div>` : ''}
@@ -1940,7 +2011,7 @@ function showFlightSheet(id) {
       <button class="row-item" data-person="${esc(k)}">
         <div class="row-main"><div class="row-title">${esc(personName(k))}${isOwner(k) ? ' <span class="tag you">roster owner</span>' : ''}</div></div>
       </button>`).join('') : '<div class="nothing">This roster lists no crew for the leg.</div>'}</div>
-    <p class="hint" style="margin-top:14px">Roster times are UTC (Zulu), exactly as printed; local station times are derived.</p>`, () => showFlightSheet(id));
+    <p class="hint" style="margin-top:14px">Roster times are UTC (Zulu), exactly as printed; local times are worked out for the airport: check-in and off blocks at the departure, on blocks and check-out at the arrival.</p>`, () => showFlightSheet(id));
 }
 
 /* ── 12. views ──────────────────────────────────────────────────────────── */
@@ -2000,6 +2071,7 @@ function renderFlights() {
       const hay = [
         x.flightNo, x.code, dutyLabel(x.code), x.from, x.to, x.date, x.ac,
         x.from && apName(x.from), x.to && apName(x.to),
+        ...hotelsFor(x.date, [x]).map(h => h.text),
       ].filter(Boolean).join(' ').toLowerCase();
       if (hay.includes(q)) return true;
       return (x.crew || []).some(k => personName(k).toLowerCase().includes(q));
@@ -2227,8 +2299,11 @@ function showPeriodSheet(key) {
   const days = groupPeriods(dutyDays(filtered(), filteredDuties()), S.hoursMode)
     .find(p => p.key === key);
   if (!days) return;
-  const timeAt = ts => (ts == null ? '—'
-    : new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }).format(ts));
+  /* A duty period starts at its first item's airport and ends at its last's. */
+  const at = (d, ts, side) => {
+    const x = d.items.find(i => itemBounds(i)[side] === ts), u = new Date(ts).toISOString();
+    return clock(u.slice(0, 10), u.slice(11, 16), x && (side === 'start' ? x.from : x.to || x.from), d.date);
+  };
   openSheet(`
     <div class="sheet-title">${esc(days.label)}</div>
     <p class="sheet-sub">${fmtInt(days.dutyDays)} duty days · ${fmtInt(days.sectors)} sectors</p>
@@ -2242,13 +2317,13 @@ function showPeriodSheet(key) {
       <div class="daygroup">
         <div class="dayhead">
           <span>${esc(fmtDay(d.date))}</span>
-          <small><span class="times">${(d.periods || []).map(pr => esc(timeAt(pr.start)) + '–' + esc(timeAt(pr.end))).join(' + ') || '—'}</span> UTC · duty ${fmtHM(d.dutyMin)}${(d.periods || []).length > 1 ? ` in ${d.periods.length} periods` : ''} · block ${fmtHM(d.blockMin)}</small>
+          <small>${(d.periods || []).map(pr => spanHTML(at(d, pr.start, 'start'), at(d, pr.end, 'end'))).join(' + ') || '—'} · duty ${fmtHM(d.dutyMin)}${(d.periods || []).length > 1 ? ` in ${d.periods.length} periods` : ''} · block ${fmtHM(d.blockMin)}</small>
         </div>
         <div class="list">${
           d.items.length
             ? d.items.map(x => x.flightNo ? flightRowHTML(x, { showBlock: true }) : dutyRowHTML(x)).join('')
             : '<div class="nothing">Nothing recorded for this day.</div>'
-        }</div>
+        }${hotelRowsHTML(d.date, d.items)}</div>
       </div>`).join('')}`, () => showPeriodSheet(key));
 }
 
@@ -2354,7 +2429,13 @@ function updateFilterSummary() {
   sum.classList.toggle('is-on', bits.length > 0);
 }
 
+function showTimeMode() {
+  $('#btnTimes').textContent = S.localTime ? 'Local' : 'UTC';
+  $('#btnTimes').setAttribute('aria-label', `Times are ${S.localTime ? 'local. Show UTC' : 'UTC. Show local time'}`);
+}
+
 function refreshAll() {
+  showTimeMode();
   updateFilterSummary();
   drawMap(false);
   renderRoutes(); renderFlights(); renderHours(); renderCrew(); renderOverlap(); renderNotes(); renderData();
@@ -2495,6 +2576,12 @@ function wireEvents() {
     S.yearMode === 'one' ? setMapYears(+$('#yearTo').value, +$('#yearTo').value) : setMapYears(0, last);
   });
   $('#btnFit').addEventListener('click', () => drawMap(true));
+  $('#btnTimes').addEventListener('click', ev => {
+    ev.stopPropagation();                         // the bar itself scrolls to the top
+    S.localTime = !S.localTime; saveUi(); showTimeMode();
+    renderFlights(); renderNotes(); refreshSheet();
+    toast(S.localTime ? 'Times are local, at each airport' : 'Times are UTC, as on the roster');
+  });
   $('#btnTiles').addEventListener('click', () => { S.tiles = !S.tiles; applyTiles(); saveUi(); toast(S.tiles ? 'Online tiles on' : 'Offline vector map'); });
   $('#btnLabels').addEventListener('click', () => { S.labels = !S.labels; applyTiles(); drawLabels(); saveUi(); });
 
@@ -2753,8 +2840,9 @@ async function wipe(what) {
   const stores = what === 'notes' ? ['notes']
     : what === 'roster' ? ['flights', 'duties', 'people', 'sources']
     : ['flights', 'duties', 'people', 'sources', 'meta', 'notes'];
-  const t = tx(stores, 'readwrite');
+  const t = tx([...new Set([...stores, 'meta'])], 'readwrite');
   stores.forEach(n => t.objectStore(n).clear());
+  if (what === 'roster') t.objectStore('meta').delete('hotels');
   await idbDone(t);
 
   if (what !== 'notes') {
@@ -3096,6 +3184,8 @@ const noteItemHTML = n => `
     </div>
   </div>`;
 
+const refTime = r => spanHTML(clock(r.date, r.time, r.from));
+
 /** The notes already on an activity, with a way to add another. */
 function showNotesSheet(activityId) {
   const act = activityById(activityId);
@@ -3104,7 +3194,7 @@ function showNotesSheet(activityId) {
   const head = r ? `${r.ident}${r.from ? ` ${r.from} → ${r.to}` : ''}` : 'Notes';
   openSheet(`
     <div class="sheet-title">${esc(head)}</div>
-    <p class="sheet-sub">${r ? esc(fmtDay(r.date)) + (r.time ? ' · ' + esc(r.time) + ' UTC' : '') : ''} · ${fmtInt(mine.length)} note${mine.length === 1 ? '' : 's'}</p>
+    <p class="sheet-sub">${r ? esc(fmtDay(r.date)) + (r.time ? ' · ' + refTime(r) : '') : ''} · ${fmtInt(mine.length)} note${mine.length === 1 ? '' : 's'}</p>
     <div class="row-btns">${addNoteButton(activityId, mine.length)}</div>
     ${mine.length ? `<h2 class="section-h">Notes</h2><div class="list">${mine.map(noteItemHTML).join('')}</div>` : ''}`, () => showNotesSheet(activityId));
 }
@@ -3116,7 +3206,7 @@ function openNoteEditor(activityId, existingId) {
   const ref = act ? activityRef(act) : note.ref;
   const title = ref.ident + (ref.from ? ` ${ref.from}→${ref.to}` : '');
   $('#noteDialogTitle').textContent = note ? 'Edit note' : 'New note';
-  $('#noteDialogSub').textContent = `${fmtDay(ref.date)}${ref.time ? ' · ' + ref.time + ' UTC' : ''} · ${title}`;
+  $('#noteDialogSub').innerHTML = `${fmtDay(ref.date)}${ref.time ? ' · ' + refTime(ref) : ''} · ${esc(title)}`;
   $('#noteText').value = note ? note.text : '';
   $('#noteDialog').dataset.activity = activityId || (note && note.ref.activityId) || '';
   $('#noteDialog').dataset.note = existingId || '';
@@ -3206,11 +3296,11 @@ function renderNoteSuggest(q, noteCount) {
     return `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + w.length))}</mark>${esc(s.slice(i + w.length))}`;
   };
   box.innerHTML = `<h2 class="section-h">Add a note to…</h2>` + (all.length ? `<div class="list">${shown.map(x => {
-    const n = notesFor(x.id).length, time = x.dep || x.start || x.ci;
+    const n = notesFor(x.id).length, time = x.dep ? spanHTML(legDep(x)) : spanHTML(clock(x.date, x.start || x.ci, x.from));
     return `<button class="row-item" data-act="note-add" data-key="${esc(x.id)}">
       <div class="row-main">
         <div class="row-title"><span class="iata">${mark(x.flightNo || x.code)}</span> ${x.from ? `${esc(x.from)} <span class="arrow">→</span> ${esc(x.to || '??')}` : esc(dutyLabel(x.code) || '')}</div>
-        <div class="row-sub">${esc(fmtDay(x.date))}${time ? ` · ${esc(time)} UTC` : ''}${n ? ` · ${n} note${n === 1 ? '' : 's'}` : ''}</div>
+        <div class="row-sub">${esc(fmtDay(x.date))}${time ? ` · ${time}` : ''}${n ? ` · ${n} note${n === 1 ? '' : 's'}` : ''}</div>
       </div><span class="suggest-plus" aria-hidden="true">+</span></button>`;
   }).join('')}</div>` : '<div class="nothing">No flight or ground duty matches.</div>') +
     (all.length > shown.length ? `<button class="btn-ghost" id="suggestMore">Show more (${fmtInt(all.length - shown.length)} left)</button>` : '') +
@@ -3240,7 +3330,7 @@ function renderNotes() {
       <div class="row-main">
         <div class="row-title"><span class="iata">${esc(r.ident || '—')}</span> ${where}
           ${act ? '' : '<span class="tag">unlinked</span>'}</div>
-        <div class="row-sub">${esc(fmtShort(r.date))}${r.time ? ' · ' + esc(r.time) + ' UTC' : ''} · noted ${esc(fmtShort(new Date(n.created).toISOString().slice(0, 10)))}</div>
+        <div class="row-sub">${esc(fmtShort(r.date))}${r.time ? ' · ' + refTime(r) : ''} · noted ${esc(fmtShort(new Date(n.created).toISOString().slice(0, 10)))}</div>
         <p class="note-text">${esc(n.text)}</p>
       </div>
     </div>`;
@@ -3383,6 +3473,7 @@ const BACKUP_STORES = ['flights', 'duties', 'people', 'sources', 'notes'];
 async function exportBackup() {
   const out = { app: 'transavia-roster', kind: 'backup', format: 1, version: APP_VERSION, exported: new Date().toISOString() };
   for (const n of BACKUP_STORES) out[n] = await getAll(n);
+  out.hotels = await metaGet('hotels', []);
   out.aliases = await metaGet('aliases', {});
   out.codeOverrides = await metaGet('codeOverrides', {});
   return JSON.stringify(out);
@@ -3441,11 +3532,14 @@ async function restoreBackup(file) {
       for (const k of Object.keys(aliases)) if (aliases[k] === from) aliases[k] = target;
       aliases[from] = target;
     }
+    const hotels = new Map([...list('hotels', x => dated(x) && /^\d{4}-\d{2}-\d{2}$/.test(x.to) && typeof x.text === 'string'),
+      ...(await metaGet('hotels', []))].map(h => [h.id, h]));
     const codeOverrides = { ...(j.codeOverrides || {}), ...(await metaGet('codeOverrides', {})) };
 
     /* One transaction: the restore lands whole or not at all. */
     const t = tx([...BACKUP_STORES, 'meta'], 'readwrite'), done = idbDone(t);
     for (const n of BACKUP_STORES) for (const x of here[n].values()) t.objectStore(n).put(x);
+    t.objectStore('meta').put({ k: 'hotels', v: [...hotels.values()] });
     t.objectStore('meta').put({ k: 'aliases', v: aliases });
     t.objectStore('meta').put({ k: 'codeOverrides', v: codeOverrides });
     await done;
@@ -3471,7 +3565,7 @@ async function restoreBackup(file) {
    VERSION in sw.js in step: the service worker cannot import, and its cache
    name is what makes installed copies pick a release up. CHANGELOG.md lists
    both against each entry. */
-const APP_VERSION = '0.18.0-beta';
+const APP_VERSION = '0.19.0-beta';
 
 async function boot() {
   try {

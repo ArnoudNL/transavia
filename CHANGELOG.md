@@ -13,6 +13,19 @@ The service worker cache version (`VERSION` in `sw.js`) is bumped with every
 release so installed copies pick the release up; it is listed against each
 entry below.
 
+## [0.19.0-beta] — 2026-12-27 · sw v23
+
+### Added
+- **UTC or local time**, one switch in the header for every list and panel. Local
+  is the clock at the airport concerned; `+1` marks a time that falls on the next
+  day. Exports stay in UTC.
+- **Hotels** from the roster's Hotels section, shown with the day, in the flight
+  panel and under Hours, and found by the Flights search. They were read but never
+  kept before, so rosters have to be imported again once. Backups include them.
+
+### Fixed
+- Flight, duty and hours lines are no longer cut off on a phone; they wrap.
+
 ## [0.18.0-beta] — 2026-12-27 · sw v22
 
 ### Added

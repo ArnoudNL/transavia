@@ -6,7 +6,7 @@
    cache: OpenStreetMap's tile policy asks for its cache headers to be honoured.
    ========================================================================== */
 
-const VERSION    = 'v22';
+const VERSION    = 'v23';
 const SHELL      = `roster-atlas-shell-${VERSION}`;
 
 const SHELL_FILES = [

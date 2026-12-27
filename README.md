@@ -152,6 +152,7 @@ On My iPhone, and anything else in Files.
 * **Crew onboard** — the per-flight crew list at the back of the roster. This is
   what makes the overlap analytics work from a single person's PDF.
 * **Day notes** — attached to the matching date.
+* **Hotels** — each stay, shown on every night it covers.
 
 Dates are reconstructed from the day-of-month + weekday columns by walking
 forward from the reporting period, which is why a full-year roster resolves

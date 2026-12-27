@@ -384,7 +384,9 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .row-item.is-on{border-color:var(--navy);box-shadow:0 0 0 1px var(--navy),var(--shadow-xs)}
 .row-main{flex:1;min-width:0}
 .row-title{font-size:16px;line-height:24px;font-weight:var(--w-bold);display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--text-primary)}
-.row-sub{font-size:14px;line-height:20px;color:var(--text-tertiary);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-sub{font-size:14px;line-height:20px;color:var(--text-tertiary);margin-top:2px;overflow-wrap:anywhere}
+.fact{display:inline-block;max-width:100%}
+.times sup{font-size:10px;line-height:0;margin-left:1px}
 /* spelled-out airports, sitting between the IATA pair and the flight detail */
 .row-sub.cities{color:var(--text-secondary);margin-top:3px}
 .row-sub.cities .arrow{color:var(--text-disabled)}
@@ -570,7 +572,6 @@ input[type=date]{font-variant-numeric:tabular-nums}
 
 /* ── limits and backup ───────────────────────────────────────────── */
 #hoursStats[hidden],#hoursList[hidden],#hoursNote[hidden]{display:none}
-.limit .row-sub{white-space:normal}
 .limit .freqbar{margin-bottom:6px}
 .limits-note{margin-top:16px}
 .tag.near{background:var(--surface-4);color:var(--text-primary)}
@@ -592,3 +593,19 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .sheet-back[hidden]{display:none}
 .sheet-back svg{width:22px;height:22px;flex:none}
 .sheet-back span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ── UTC / local switch, and hotels ──────────────────────────────── */
+.time-pill{
+  flex:none;min-width:64px;height:40px;padding:0 14px;border-radius:var(--r-full);
+  border:1px solid var(--navy-subtle);background:var(--canvas);color:var(--navy);
+  font-size:14px;font-weight:var(--w-bold)
+}
+.time-pill:active{background:var(--surface-3)}
+.kv sup{font-size:10px;line-height:0}
+.hotel-row{
+  display:flex;gap:10px;margin-top:8px;padding:10px 16px;border-radius:var(--r-4);
+  background:var(--canvas-2);border:1px solid var(--border-subtle);
+  font-size:14px;line-height:20px;color:var(--text-secondary);overflow-wrap:anywhere
+}
+.hotel-row svg{width:20px;height:20px;flex:none;color:var(--navy)}
+.hotel-row small{display:block;font-size:12px;line-height:18px;color:var(--text-tertiary)}
