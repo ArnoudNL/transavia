@@ -1880,7 +1880,7 @@ function showFlightSheet(id) {
   openSheet(`
     <div class="sheet-title"><span class="iata">${esc(f.from)}</span><span class="arrow">→</span><span class="iata">${esc(f.to || '??')}</span></div>
     <p class="sheet-sub">${esc(f.flightNo)} · ${esc(fmtDay(f.date))}${f.ac ? ' · ' + esc(f.ac) : ''}</p>
-    <div class="row-btns flight-note"><button class="btn-ghost" data-act="note-add" data-key="${esc(id)}">${mine.length ? 'Add another note' : 'Add a note'}</button></div>
+    <div class="row-btns flight-note">${addNoteButton(id, mine.length)}</div>
     ${mine.length ? `<div class="list">${mine.map(noteItemHTML).join('')}</div>` : ''}
     ${f.note ? `<div class="kv"><span>Roster note</span><b>${esc(f.note)}</b></div>` : ''}
     <div class="kv"><span>Check-in</span><b>${esc(f.ci || '—')}</b></div>
@@ -2710,8 +2710,14 @@ async function wipe(what) {
   if (what !== 'notes') {
     S.filter = { from: null, to: null, crew: [], passive: true };
     S.overlap = { crew: [], from: null, to: null };
-    S.selectedRoute = null;
+    S.selectedRoute = null; S.mapYears = null; S.yearMode = 'range';
+    $('#fFrom').value = $('#fTo').value = $('#ovFrom').value = $('#ovTo').value = '';
+    $('#fPassive').checked = true;
+    renderFilterChips();
   }
+  /* The last import report and an open panel still name what was just deleted. */
+  $('#importLog').innerHTML = ''; $('#importLog').hidden = true;
+  hideSheet();
   await loadData(); await loadNotes();
   if (what !== 'roster') await mirrorNotesToFolder();
   refreshAll();
@@ -3030,6 +3036,8 @@ async function importNotesFiles(fileList) {
 
 /* ── composing ──────────────────────────────────────────────────────────── */
 
+const addNoteButton = (id, count) =>
+  `<button class="btn-primary" data-act="note-add" data-key="${esc(id)}">${count ? 'Add another note' : 'Add a note'}</button>`;
 const noteItemHTML = n => `
   <div class="row-item note-row" role="button" tabindex="0" data-act="note-edit" data-key="${esc(n.id)}">
     <div class="row-main">
@@ -3047,9 +3055,8 @@ function showNotesSheet(activityId) {
   openSheet(`
     <div class="sheet-title">${esc(head)}</div>
     <p class="sheet-sub">${r ? esc(fmtDay(r.date)) + (r.time ? ' · ' + esc(r.time) + ' UTC' : '') : ''} · ${fmtInt(mine.length)} note${mine.length === 1 ? '' : 's'}</p>
-    <div class="row-btns"><button class="btn-primary" data-act="note-add" data-key="${esc(activityId)}">Add another note</button></div>
-    <h2 class="section-h">Notes</h2>
-    <div class="list">${mine.map(noteItemHTML).join('')}</div>`, () => showNotesSheet(activityId));
+    <div class="row-btns">${addNoteButton(activityId, mine.length)}</div>
+    ${mine.length ? `<h2 class="section-h">Notes</h2><div class="list">${mine.map(noteItemHTML).join('')}</div>` : ''}`, () => showNotesSheet(activityId));
 }
 
 function openNoteEditor(activityId, existingId) {

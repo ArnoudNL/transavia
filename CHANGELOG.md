@@ -26,6 +26,9 @@ entry below.
 
 ### Fixed
 - An open panel now shows a note as soon as it is saved or deleted.
+- **Deleting left the last import report on the Data tab**, so the data looked as
+  if it were still there. The report, filters and any open panel are cleared too.
+- A ground duty without notes offered "Add another note"; it now says "Add a note".
 
 ## [0.16.0-beta] — 2026-12-27 · sw v20
 
