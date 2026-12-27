@@ -227,24 +227,32 @@ em{font-style:normal;font-weight:var(--w-bold)}
   background:linear-gradient(90deg,var(--seq-1),var(--seq-2),var(--seq-3),var(--seq-4),var(--seq-5),var(--seq-6))}
 .legend-ends{display:flex;justify-content:space-between;font-size:12px;line-height:16px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
 
-/* year slider, just above the stat strip */
+/* year bar, just above the stat strip */
 .yearbar{
   position:absolute;left:calc(14px + var(--safe-l));right:calc(14px + var(--safe-r));
-  bottom:calc(var(--tabbar-h) + var(--safe-b) + 92px);z-index:51;
-  display:flex;align-items:center;gap:10px;padding:4px 14px 4px 4px;
-  background:var(--canvas);border:1px solid var(--border-card);border-radius:var(--r-full);box-shadow:var(--shadow-sm);
+  bottom:calc(var(--tabbar-h) + var(--safe-b) + 92px);z-index:51;max-width:520px;margin:0 auto;
+  padding:8px 12px 4px 8px;
+  background:var(--canvas);border:1px solid var(--border-card);border-radius:var(--r-4);box-shadow:var(--shadow-sm);
 }
 .yearbar[hidden]{display:none}
-.yearbar button{width:40px;height:40px;flex:none;display:grid;place-items:center;color:var(--navy)}
-.yearbar svg{width:20px;height:20px}
-.yearbar .pause,.yearbar .is-playing .play{display:none}
-.yearbar .is-playing .pause{display:inline}
-.yearbar input{flex:1;min-width:0;height:40px;margin:0;background:none;appearance:none;-webkit-appearance:none}
-.yearbar input::-webkit-slider-runnable-track{height:6px;border-radius:var(--r-full);background:var(--surface-4)}
-.yearbar input::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-9px;border-radius:50%;background:var(--green);border:3px solid #fff;box-shadow:var(--shadow-sm)}
-.yearbar input::-moz-range-track{height:6px;border-radius:var(--r-full);background:var(--surface-4)}
-.yearbar input::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--green);border:3px solid #fff}
-.yearbar span{min-width:76px;text-align:right;font-size:14px;line-height:20px;font-weight:var(--w-bold);font-variant-numeric:tabular-nums;color:var(--text-primary)}
+.yearbar-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.yearbar .segmented button{padding:6px 14px;font-size:13px;white-space:nowrap}
+.yearbar-head b{font-size:16px;line-height:24px;font-weight:var(--w-bold);font-variant-numeric:tabular-nums;color:var(--text-primary);white-space:nowrap}
+/* Two inputs lie on one track; only their thumbs take the finger. */
+.years{position:relative;height:44px;margin:0 0 0 4px}
+.years-track{position:absolute;left:14px;right:14px;top:19px;height:6px;border-radius:var(--r-full);background:var(--surface-4)}
+.years-track i{position:absolute;top:0;bottom:0;border-radius:var(--r-full);background:var(--green)}
+.years-track i[hidden],.years input[hidden]{display:none}
+.years input{
+  position:absolute;inset:0;width:100%;height:44px;margin:0;background:none;pointer-events:none;
+  appearance:none;-webkit-appearance:none;touch-action:none;
+}
+.years input:focus{outline:0}
+.years input::-webkit-slider-runnable-track{height:28px;background:none}
+.years input::-webkit-slider-thumb{pointer-events:auto;-webkit-appearance:none;width:28px;height:28px;border-radius:50%;background:var(--green);border:4px solid #fff;box-shadow:var(--shadow-sm),0 0 0 1px var(--border)}
+.years input::-moz-range-track{height:28px;background:none}
+.years input::-moz-range-thumb{pointer-events:auto;width:20px;height:20px;border-radius:50%;background:var(--green);border:4px solid #fff}
+.years input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 3px var(--navy)}
 
 /* stat strip ------------------------------------------------------- */
 .statstrip{
@@ -565,3 +573,9 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .tag.near{background:var(--surface-4);color:var(--text-primary)}
 .tag.over{background:var(--error);color:#fff}
 .backup-status{margin:12px 0 0}
+
+/* ── notes: suggestions, and notes on a flight ───────────────────── */
+#noteSuggest mark{background:var(--green-surface);color:inherit;border-radius:3px}
+#noteSuggest .btn-ghost{margin:12px 0 4px}
+.suggest-plus{font-size:24px;line-height:28px;color:var(--navy);padding-left:8px}
+.flight-note{margin:12px 0}

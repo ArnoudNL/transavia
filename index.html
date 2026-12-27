@@ -64,11 +64,18 @@
     </div>
 
     <div class="yearbar" id="yearBar" hidden>
-      <button id="btnYears" aria-label="Play the years">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M8 5l11 7-11 7z" fill="currentColor"/><path class="pause" d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
-      </button>
-      <input type="range" id="yearRange" min="0" max="1" step="1" value="1" aria-label="Show flights up to this year">
-      <span id="yearLabel">All years</span>
+      <div class="yearbar-head">
+        <div class="segmented" id="yearMode" aria-label="Choose years">
+          <button class="is-on" data-ymode="range">Range</button>
+          <button data-ymode="one">One year</button>
+        </div>
+        <b id="yearLabel" aria-live="polite"></b>
+      </div>
+      <div class="years">
+        <div class="years-track"><i id="yearFill"></i></div>
+        <input type="range" id="yearFrom" min="0" max="1" step="1" value="0" aria-label="First year">
+        <input type="range" id="yearTo" min="0" max="1" step="1" value="1" aria-label="Last year">
+      </div>
     </div>
     <div class="statstrip" id="mapStats"></div>
     <div class="empty" id="mapEmpty">
@@ -172,9 +179,10 @@
   <section class="view" id="view-notes">
     <div class="scroll">
       <div class="toolbar">
-        <input type="search" id="noteSearch" placeholder="Search notes, flight, duty, date…" autocomplete="off" autocorrect="off" spellcheck="false">
+        <input type="search" id="noteSearch" placeholder="Flight no, airport or date…" autocomplete="off" autocorrect="off" spellcheck="false">
       </div>
       <div class="statstrip inline" id="noteStats"></div>
+      <div id="noteSuggest"></div>
       <div id="noteList" class="list"></div>
       <p class="hint" id="noteHint"></p>
     </div>

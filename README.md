@@ -53,7 +53,9 @@ colour-vision deficiency rather than picked by eye:
 ## Notes
 
 Notes can be attached to any flight or ground duty from the marker on its row,
-as many per activity as you like. Each carries the activity's date, time and
+from the details of a flight, or from the bar on the Notes tab, which suggests
+matching flights and duties while you type. Add as many per activity as you
+like. Each carries the activity's date, time and
 flight number or duty code, which is also how an imported note finds its way
 back to the right activity.
 

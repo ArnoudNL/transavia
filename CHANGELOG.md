@@ -13,6 +13,20 @@ The service worker cache version (`VERSION` in `sw.js`) is bumped with every
 release so installed copies pick the release up; it is listed against each
 entry below.
 
+## [0.17.0-beta] — 2026-12-27 · sw v21
+
+### Added
+- **The Notes bar suggests flights and duties while typing**, so a note can be
+  added from there. Part of a flight number is enough: 662 finds HV6623 and HV2662.
+- Notes can be read, added and edited on the details of a flight.
+
+### Changed
+- The map's year slider picks a first and last year, or a single year. It always
+  started at the earliest year before. The play button is gone.
+
+### Fixed
+- An open panel now shows a note as soon as it is saved or deleted.
+
 ## [0.16.0-beta] — 2026-12-27 · sw v20
 
 ### Added

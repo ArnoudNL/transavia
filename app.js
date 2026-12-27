@@ -1033,7 +1033,8 @@ const S = {
   filter: { from: null, to: null, crew: [], passive: true },
   overlap: { crew: [], from: null, to: null },
   view: 'map', selectedRoute: null, tiles: false, labels: true,
-  mapYear: null,                // null: every year
+  mapYears: null,               // [from, to] on the map's year bar; null: every year
+  yearMode: 'range',            // or 'one'
   routeSort: 'count', flightLimit: 200, hoursMode: 'month', flightKind: 'flights',
   codeOverrides: {},            // code -> true/false, only where the user disagrees
 };
@@ -1395,8 +1396,9 @@ function applyTiles() {
 
 let routeCache = [], apCache = [];
 
-/** The filtered legs, up to the year on the map's slider. */
-const mapLegs = () => filtered().filter(f => !S.mapYear || f.date.slice(0, 4) <= S.mapYear);
+/** The filtered legs within the years chosen on the map. */
+const mapLegs = () => filtered().filter(f => !S.mapYears ||
+  (f.date.slice(0, 4) >= S.mapYears[0] && f.date.slice(0, 4) <= S.mapYears[1]));
 
 /* Colour carries the frequency. Width only hints at it, and stays thin when
    zoomed out so routes sharing a corridor remain separate lines. */
@@ -1412,54 +1414,50 @@ function routeStyle(r) {
 let routeLines = [];                                    // [polyline, route]
 const styleRoutes = () => routeLines.forEach(([line, r]) => line.setStyle(routeStyle(r)));
 
-/* ── year slider ──────────────────────────────────────────────────────────── */
+/* ── year bar ─────────────────────────────────────────────────────────────── */
+/* Two thumbs pick the first and last year; in "One year" there is one thumb. */
 
-let yearTimer = null;
-const mapYears = () => [...new Set(filtered().map(f => f.date.slice(0, 4)))].sort();
+const flownYears = () => [...new Set(filtered().map(f => f.date.slice(0, 4)))].sort();
 
-function syncYearSlider() {
-  const years = mapYears(), range = $('#yearRange');
-  if (S.mapYear && !years.includes(S.mapYear)) S.mapYear = null;
+function syncYearBar() {
+  const years = flownYears(), last = years.length - 1, one = S.yearMode === 'one';
   $('#yearBar').hidden = years.length < 2;
-  if (years.length < 2) { S.mapYear = null; return stopYears(); }
-  range.max = years.length - 1;
-  range.value = S.mapYear ? years.indexOf(S.mapYear) : years.length - 1;
-  const text = S.mapYear ? (S.mapYear === years[0] ? years[0] : `${years[0]}–${S.mapYear}`) : 'All years';
-  $('#yearLabel').textContent = text;
-  range.setAttribute('aria-valuetext', text);
+  if (years.length < 2) { S.mapYears = null; return; }
+  /* A new filter can take the chosen years away. */
+  if (S.mapYears && !S.mapYears.every(y => years.includes(y))) S.mapYears = null;
+  if (one && !S.mapYears) S.mapYears = [years[last], years[last]];
+  const [from, to] = S.mapYears || [years[0], years[last]];
+  const lo = years.indexOf(from), hi = years.indexOf(to);
+
+  const a = $('#yearFrom'), b = $('#yearTo');
+  a.max = b.max = last; a.value = lo; b.value = hi;
+  a.hidden = one;
+  a.setAttribute('aria-valuetext', from); b.setAttribute('aria-valuetext', to);
+  b.setAttribute('aria-label', one ? 'Year' : 'Last year');
+  /* With both thumbs at the far end only the first can still move. */
+  a.style.zIndex = lo === last ? 3 : '';
+  const fill = $('#yearFill');
+  fill.hidden = one;
+  fill.style.left = lo / last * 100 + '%'; fill.style.right = 100 - hi / last * 100 + '%';
+  $('#yearLabel').textContent = from === to ? from : `${from} – ${to}`;
+  $$('#yearMode button').forEach(x => x.classList.toggle('is-on', x.dataset.ymode === S.yearMode));
 }
-function setMapYear(i) {
-  const years = mapYears();
-  S.mapYear = i >= years.length - 1 ? null : years[i];
-  if (S.selectedRoute) S.selectedRoute = null;
+function setMapYears(lo, hi) {
+  const years = flownYears();
+  S.mapYears = S.yearMode === 'range' && lo === 0 && hi === years.length - 1 ? null : [years[lo], years[hi]];
+  S.selectedRoute = null;
   hideSheet();
   drawMap(false);
 }
-function stopYears() {
-  clearInterval(yearTimer); yearTimer = null;
-  $('#btnYears').classList.remove('is-playing');
-  $('#btnYears').setAttribute('aria-label', 'Play the years');
-}
-function playYears() {
-  if (yearTimer) return stopYears();
-  let i = S.mapYear ? mapYears().indexOf(S.mapYear) : 0;
-  $('#btnYears').classList.add('is-playing');
-  $('#btnYears').setAttribute('aria-label', 'Pause');
-  setMapYear(i);
-  yearTimer = setInterval(() => {
-    setMapYear(++i);
-    if (!S.mapYear) stopYears();
-  }, 1000);
-}
 /** Coming from a list, which covers every year, the map must too. */
 function showAllYears() {
-  stopYears();
-  if (S.mapYear) { S.mapYear = null; drawMap(false); }
+  S.yearMode = 'range';
+  if (S.mapYears) { S.mapYears = null; drawMap(false); }
 }
 
 function drawMap(fit = false) {
   if (!map) return;
-  syncYearSlider();
+  syncYearBar();
   const list = mapLegs();
   routeCache = aggregateRoutes(list).sort((a, b) => a.count - b.count);
   apCache = aggregateAirports(list);
@@ -1673,7 +1671,17 @@ function renderDayGroups(node, items, limit, opts = {}) {
 
 /* ── 11. detail sheets ──────────────────────────────────────────────────── */
 
-function openSheet(html) {
+/* `again` redraws the open panel in place, so a note saved from it shows up. */
+let sheetAgain = null;
+function refreshSheet() {
+  if (!sheetAgain || $('#detailSheet').hidden) return;
+  const top = $('#sheetBody').scrollTop;
+  sheetAgain();
+  $('#sheetBody').scrollTop = top;
+}
+
+function openSheet(html, again = null) {
+  sheetAgain = again;
   const s = $('#detailSheet');
   $('#sheetBody').innerHTML = html;
   $('#sheetBody').scrollTop = 0;
@@ -1795,7 +1803,7 @@ function showRouteSheet(key) {
     <div class="kv"><span>First</span><b>${esc(fmtShort(r.first))}</b></div>
     <div class="kv"><span>Most recent</span><b>${esc(fmtShort(r.last))}</b></div>
     <h2 class="section-h">Latest legs</h2>
-    <div class="list">${recent.map(f => flightRowHTML(f, { showDate: true })).join('')}</div>`);
+    <div class="list">${recent.map(f => flightRowHTML(f, { showDate: true })).join('')}</div>`, () => showRouteSheet(key));
 }
 
 function showAirportSheet(code) {
@@ -1866,11 +1874,14 @@ function showFlightSheet(id) {
   const f = S.flights.find(x => x.id === id);
   if (!f) return;
   const crew = (f.crew || []).slice().sort((a, b) => (isOwner(b) ? 1 : 0) - (isOwner(a) ? 1 : 0));
+  const mine = notesFor(id);
   const locDep = localAt(rosterInstant(f.date, f.dep), f.from);
   const locArr = localAt(rosterInstant(f.arrDate || f.date, f.arr), f.to);
   openSheet(`
     <div class="sheet-title"><span class="iata">${esc(f.from)}</span><span class="arrow">→</span><span class="iata">${esc(f.to || '??')}</span></div>
     <p class="sheet-sub">${esc(f.flightNo)} · ${esc(fmtDay(f.date))}${f.ac ? ' · ' + esc(f.ac) : ''}</p>
+    <div class="row-btns flight-note"><button class="btn-ghost" data-act="note-add" data-key="${esc(id)}">${mine.length ? 'Add another note' : 'Add a note'}</button></div>
+    ${mine.length ? `<div class="list">${mine.map(noteItemHTML).join('')}</div>` : ''}
     ${f.note ? `<div class="kv"><span>Roster note</span><b>${esc(f.note)}</b></div>` : ''}
     <div class="kv"><span>Check-in</span><b>${esc(f.ci || '—')}</b></div>
     <div class="kv"><span>Off blocks</span><b>${esc(f.dep || '—')}${locDep ? ` <small>(${esc(locDep)} local ${esc(f.from)})</small>` : ''}</b></div>
@@ -1885,7 +1896,7 @@ function showFlightSheet(id) {
       <button class="row-item" data-person="${esc(k)}">
         <div class="row-main"><div class="row-title">${esc(personName(k))}${isOwner(k) ? ' <span class="tag you">roster owner</span>' : ''}</div></div>
       </button>`).join('') : '<div class="nothing">This roster lists no crew for the leg.</div>'}</div>
-    <p class="hint" style="margin-top:14px">Roster times are UTC (Zulu), exactly as printed; local station times are derived.</p>`);
+    <p class="hint" style="margin-top:14px">Roster times are UTC (Zulu), exactly as printed; local station times are derived.</p>`, () => showFlightSheet(id));
 }
 
 /* ── 12. views ──────────────────────────────────────────────────────────── */
@@ -2194,7 +2205,7 @@ function showPeriodSheet(key) {
             ? d.items.map(x => x.flightNo ? flightRowHTML(x, { showBlock: true }) : dutyRowHTML(x)).join('')
             : '<div class="nothing">Nothing recorded for this day.</div>'
         }</div>
-      </div>`).join('')}`);
+      </div>`).join('')}`, () => showPeriodSheet(key));
 }
 
 function crewCounts() {
@@ -2380,7 +2391,7 @@ function switchView(name) {
   $$('#tabbar button').forEach(b => b.classList.toggle('is-active', b.dataset.view === name));
   $('#viewTitle').textContent = { map:'Map', routes:'Routes', flights:'Flights', hours:'Hours', crew:'Crew', notes:'Notes', data:'Data' }[name];
   if (name === 'map' && map) setTimeout(() => map.invalidateSize(), 60);
-  if (name !== 'map') { stopYears(); hideSheet(); }
+  if (name !== 'map') hideSheet();
 }
 
 function wireEvents() {
@@ -2425,8 +2436,20 @@ function wireEvents() {
   wireSuggest('#fCrewSearch', '#fCrewSuggest', addFilterCrew, () => S.filter.crew);
 
   /* map controls */
-  $('#yearRange').addEventListener('input', e => { stopYears(); setMapYear(+e.target.value); });
-  $('#btnYears').addEventListener('click', playYears);
+  /* The thumbs meet but do not cross: the one being dragged stops at the other. */
+  $('#yearFrom').addEventListener('input', () => {
+    const hi = +$('#yearTo').value; setMapYears(Math.min(+$('#yearFrom').value, hi), hi);
+  });
+  $('#yearTo').addEventListener('input', () => {
+    const v = +$('#yearTo').value, lo = +$('#yearFrom').value;
+    S.yearMode === 'one' ? setMapYears(v, v) : setMapYears(lo, Math.max(v, lo));
+  });
+  $('#yearMode').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-ymode]'); if (!b || b.dataset.ymode === S.yearMode) return;
+    S.yearMode = b.dataset.ymode;
+    const last = flownYears().length - 1;
+    S.yearMode === 'one' ? setMapYears(+$('#yearTo').value, +$('#yearTo').value) : setMapYears(0, last);
+  });
   $('#btnFit').addEventListener('click', () => drawMap(true));
   $('#btnTiles').addEventListener('click', () => { S.tiles = !S.tiles; applyTiles(); saveUi(); toast(S.tiles ? 'Online tiles on' : 'Offline vector map'); });
   $('#btnLabels').addEventListener('click', () => { S.labels = !S.labels; applyTiles(); drawLabels(); saveUi(); });
@@ -2498,14 +2521,17 @@ function wireEvents() {
   });
 
   /* notes */
-  $('#noteSearch').addEventListener('input', renderNotes);
+  $('#noteSearch').addEventListener('input', () => { suggestLimit = 0; renderNotes(); });
+  $('#noteSuggest').addEventListener('click', ev => {
+    if (ev.target.closest('#suggestMore')) { suggestLimit += 100; renderNotes(); }
+  });
   $('#noteSave').addEventListener('click', commitNote);
   $('#noteDelete').addEventListener('click', async () => {
     const id = $('#noteDialog').dataset.note;
     if (!id) return;
     if (!confirm('Delete this note?')) return;
     await deleteNote(id);
-    closeNoteEditor(); renderNotes(); renderFlights(); refreshHoursIfVisible();
+    closeNoteEditor(); renderNotes(); renderFlights(); refreshHoursIfVisible(); refreshSheet();
     toast('Note deleted');
   });
   $('#noteDialog').addEventListener('click', ev => {
@@ -3004,6 +3030,14 @@ async function importNotesFiles(fileList) {
 
 /* ── composing ──────────────────────────────────────────────────────────── */
 
+const noteItemHTML = n => `
+  <div class="row-item note-row" role="button" tabindex="0" data-act="note-edit" data-key="${esc(n.id)}">
+    <div class="row-main">
+      <div class="row-sub">noted ${esc(fmtShort(new Date(n.created).toISOString().slice(0, 10)))}${n.updated && n.updated !== n.created ? ' · edited' : ''}</div>
+      <p class="note-text">${esc(n.text)}</p>
+    </div>
+  </div>`;
+
 /** The notes already on an activity, with a way to add another. */
 function showNotesSheet(activityId) {
   const act = activityById(activityId);
@@ -3015,13 +3049,7 @@ function showNotesSheet(activityId) {
     <p class="sheet-sub">${r ? esc(fmtDay(r.date)) + (r.time ? ' · ' + esc(r.time) + ' UTC' : '') : ''} · ${fmtInt(mine.length)} note${mine.length === 1 ? '' : 's'}</p>
     <div class="row-btns"><button class="btn-primary" data-act="note-add" data-key="${esc(activityId)}">Add another note</button></div>
     <h2 class="section-h">Notes</h2>
-    <div class="list">${mine.map(n => `
-      <div class="row-item note-row" role="button" tabindex="0" data-act="note-edit" data-key="${esc(n.id)}">
-        <div class="row-main">
-          <div class="row-sub">noted ${esc(fmtShort(new Date(n.created).toISOString().slice(0, 10)))}${n.updated && n.updated !== n.created ? ' · edited' : ''}</div>
-          <p class="note-text">${esc(n.text)}</p>
-        </div>
-      </div>`).join('')}</div>`);
+    <div class="list">${mine.map(noteItemHTML).join('')}</div>`, () => showNotesSheet(activityId));
 }
 
 function openNoteEditor(activityId, existingId) {
@@ -3055,7 +3083,7 @@ async function commitNote() {
     await saveNote({ id: noteId(), text, created: Date.now(), updated: Date.now(), ref: activityRef(act) });
   }
   closeNoteEditor();
-  renderNotes(); renderFlights(); refreshHoursIfVisible();
+  renderNotes(); renderFlights(); refreshHoursIfVisible(); refreshSheet();
   toast('Note saved');
 }
 const refreshHoursIfVisible = () => { if (S.view === 'hours') renderHours(); };
@@ -3089,9 +3117,53 @@ function renderNoteFolderCard() {
   });
 }
 
+/* Typing in the Notes bar also finds the flights and duties a note can be added
+   to. Every word must match somewhere; numbers match any part of a flight
+   number, so 662 finds HV6623 and HV2662. */
+let suggestLimit = 0;                                   // raised by Show more
+
+function suggestActivities(q) {
+  const words = q.split(/\s+/).filter(Boolean);
+  const hits = [];
+  for (const x of [...S.flights, ...S.duties]) {
+    const ident = (x.flightNo || x.code).toLowerCase();
+    const hay = [ident, x.code && dutyLabel(x.code), x.from, x.to, x.from && apName(x.from), x.to && apName(x.to),
+      x.date, fmtDMY(x.date), fmtDay(x.date)].filter(Boolean).join(' ').toLowerCase();
+    if (words.every(w => hay.includes(w))) hits.push({ x, top: words.some(w => ident.includes(w)) });
+  }
+  /* Flight-number matches first, then the newest. */
+  return hits.sort((a, b) => b.top - a.top || b.x.date.localeCompare(a.x.date)
+    || (b.x.dep || b.x.start || '').localeCompare(a.x.dep || a.x.start || '')).map(h => h.x);
+}
+
+function renderNoteSuggest(q, noteCount) {
+  const box = $('#noteSuggest');
+  if (q.length < 2) { box.innerHTML = ''; return; }
+  const all = suggestActivities(q), 
+    /* Kept short when notes match too, so those stay within reach below. */
+    shown = all.slice(0, (noteCount ? 8 : 30) + suggestLimit);
+  const mark = s => {
+    const w = q.split(/\s+/).find(t => s.toLowerCase().includes(t));
+    if (!w) return esc(s);
+    const i = s.toLowerCase().indexOf(w);
+    return `${esc(s.slice(0, i))}<mark>${esc(s.slice(i, i + w.length))}</mark>${esc(s.slice(i + w.length))}`;
+  };
+  box.innerHTML = `<h2 class="section-h">Add a note to…</h2>` + (all.length ? `<div class="list">${shown.map(x => {
+    const n = notesFor(x.id).length, time = x.dep || x.start || x.ci;
+    return `<button class="row-item" data-act="note-add" data-key="${esc(x.id)}">
+      <div class="row-main">
+        <div class="row-title"><span class="iata">${mark(x.flightNo || x.code)}</span> ${x.from ? `${esc(x.from)} <span class="arrow">→</span> ${esc(x.to || '??')}` : esc(dutyLabel(x.code) || '')}</div>
+        <div class="row-sub">${esc(fmtDay(x.date))}${time ? ` · ${esc(time)} UTC` : ''}${n ? ` · ${n} note${n === 1 ? '' : 's'}` : ''}</div>
+      </div><span class="suggest-plus" aria-hidden="true">+</span></button>`;
+  }).join('')}</div>` : '<div class="nothing">No flight or ground duty matches.</div>') +
+    (all.length > shown.length ? `<button class="btn-ghost" id="suggestMore">Show more (${fmtInt(all.length - shown.length)} left)</button>` : '') +
+    `<h2 class="section-h">Your notes</h2>`;
+}
+
 function renderNotes() {
   const q = ($('#noteSearch').value || '').trim().toLowerCase();
   const list = S.notes.filter(n => noteMatches(n, q));
+  renderNoteSuggest(q, list.length);
 
   $('#noteStats').innerHTML = statTiles([
     [fmtInt(S.notes.length), 'notes'],
@@ -3100,7 +3172,7 @@ function renderNotes() {
   ]);
 
   $('#noteHint').textContent = S.notes.length
-    ? 'Notes are added from the marker on any flight or ground duty. Import and export live on the Data tab.'
+    ? 'To add a note, type a flight number, airport or date above, or use the marker on any flight. Import and export live on the Data tab.'
     : '';
 
   $('#noteList').innerHTML = list.length ? list.map(n => {
@@ -3117,7 +3189,7 @@ function renderNotes() {
     </div>`;
   }).join('') : `<div class="nothing">${S.notes.length
     ? 'No notes match that search.'
-    : 'No notes yet. Open any flight or ground duty and tap the note marker on the row.'}</div>`;
+    : 'No notes yet. Type a flight number, airport or date above to add one.'}</div>`;
 }
 
 /* ── 17. one import and export path for both kinds ──────────────────────── */
@@ -3342,7 +3414,7 @@ async function restoreBackup(file) {
    VERSION in sw.js in step: the service worker cannot import, and its cache
    name is what makes installed copies pick a release up. CHANGELOG.md lists
    both against each entry. */
-const APP_VERSION = '0.16.0-beta';
+const APP_VERSION = '0.17.0-beta';
 
 async function boot() {
   try {
