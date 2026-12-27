@@ -13,6 +13,30 @@ The service worker cache version (`VERSION` in `sw.js`) is bumped with every
 release so installed copies pick the release up; it is listed against each
 entry below.
 
+## [0.16.0-beta] — 2026-12-27 · sw v20
+
+### Added
+- **Back up everything.** One file on the Data tab holds flights, ground duties,
+  people, notes, merged names and duty-code choices. Choosing it under Import
+  restores all of it, and adds to what is on the device without removing anything.
+- **Hours against the EASA limits.** Hours has a Limits tab with flight time over
+  28 days, the calendar year and 12 calendar months, and duty time over 7, 14 and
+  28 days, each with the highest on record. A guide, not a legal check.
+- **A year slider on the map**, with a play button that builds the network up
+  year by year.
+
+### Changed
+- The map opens framed on your own airports. Route lines are thinner, and airport
+  labels take a free spot instead of overlapping. The colours are unchanged.
+- Roster CSV, TXT and HTML exports also carry the roster owner and passive legs.
+
+### Fixed
+- **Roster exports did not import again.** CSV, TXT and HTML gave no flights at
+  all, and JSON lost flight numbers, ground duties and the spelling of names.
+  JSON exports made by earlier versions now restore in full as well.
+- A notes JSON over 4 KB was taken for a roster and rejected.
+- Importing rosters and notes together kept only the notes' report.
+
 ## [0.15.1-beta] — 2026-12-27 · sw v19
 
 ### Fixed

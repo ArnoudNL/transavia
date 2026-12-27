@@ -812,22 +812,36 @@ const readText = file => new Promise((res, rej) => {
   fr.readAsText(file);
 });
 
-/** CSV/JSON escape hatch: date,flightNo,from,to,dep,arr,crew(;-separated) */
+/* One leg in the TXT export: "2026-05-01 08:00-10:20 HV5105 EIN->VLC 73H 1400km pax" */
+const TXT_LEG = /^(\d{4}-\d{2}-\d{2}) ([\d:]{5}|--:--)-([\d:]{5}|--:--) (\S+) ([A-Z]{3})->([A-Z]{3})(?: (?!\d+km)(?!pax)(\S+))?(?: \d+km)?( pax)?$/;
+
+/** Tables, and this app's own CSV, HTML and TXT exports: date,flightNo,from,to,dep,arr,crew(;-separated) */
 function parseTabular(text, filename) {
   const t = text.trim();
+  /* Column names are matched in lower case, whatever wrote the file. */
+  const lower = o => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k.trim().toLowerCase(), v]));
   let rows;
   if (t.startsWith('{') || t.startsWith('[')) {
     const j = JSON.parse(t);
-    rows = Array.isArray(j) ? j : (j.flights || []);
+    rows = (Array.isArray(j) ? j : (j.flights || [])).map(lower);
+  } else if (/^<|<table[\s>]/i.test(t)) {              // this app's own HTML export
+    const trs = [...new DOMParser().parseFromString(t, 'text/html').querySelectorAll('tr')];
+    const cells = tr => [...tr.children].map(c => c.textContent.trim());
+    const head = trs.length ? cells(trs[0]) : [];
+    rows = trs.slice(1).map(tr => lower(Object.fromEntries(cells(tr).map((c, i) => [head[i] || i, c]))));
+  } else if (TXT_LEG.test(t.split(/\r?\n/)[0])) {      // this app's own TXT export
+    rows = [];
+    for (const l of t.split(/\r?\n/)) {
+      const m = TXT_LEG.exec(l), c = /^\s+(crew|owner): (.+)$/.exec(l);
+      if (m) rows.push({ date: m[1], dep: m[2], arr: m[3], flightno: m[4], from: m[5], to: m[6], ac: m[7], passive: m[8] ? 'true' : '' });
+      else if (c && rows.length) rows[rows.length - 1][c[1]] = c[2];
+    }
   } else {
-    const lines = t.split(/\r?\n/).filter(Boolean);
-    const delim = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ';' : ',';
-    const head = lines[0].split(delim).map(h => h.trim().toLowerCase());
-    rows = lines.slice(1).map(l => {
-      const c = l.split(delim); const o = {};
-      head.forEach((h, i) => o[h] = (c[i] || '').trim());
-      return o;
-    });
+    const first = t.split(/\r?\n/)[0];
+    const delim = (first.match(/;/g) || []).length > (first.match(/,/g) || []).length ? ';' : ',';
+    const all = parseCsvRows(t, delim);
+    const head = (all[0] || []).map(h => h.trim());
+    rows = all.slice(1).map(c => lower(Object.fromEntries(head.map((h, i) => [h, (c[i] || '').trim()]))));
   }
   const pick = (o, ...names) => { for (const n of names) if (o[n] != null && o[n] !== '') return o[n]; return null; };
   const out = { owner: null, ownerKey: null, period: null, flights: [], duties: [], people: new Map(), warnings: [], crewRows: 0, dayNotes: new Map(), hotels: [] };
@@ -838,15 +852,25 @@ function parseTabular(text, filename) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !RE.iata.test(from) || !RE.iata.test(to)) continue;
     const crewRaw = pick(r, 'crew', 'crewmembers', 'bemanning') || '';
     const names = Array.isArray(crewRaw) ? crewRaw : String(crewRaw).split(/[;|]/);
-    const keys = [];
+    const keys = [], owners = [];
+    for (const n of String(pick(r, 'owner') || '').split(';').map(x => x.trim()).filter(Boolean)) {
+      const k = normKey(n);
+      out.people.set(k, { key: k, name: n, tags: new Set(), isOwner: true });
+      owners.push(k);
+    }
     for (const n of names.map(x => String(x).trim()).filter(Boolean)) {
       const k = normKey(n);
       if (!out.people.has(k)) out.people.set(k, { key: k, name: n, tags: new Set() });
       keys.push(k);
     }
+    const time = (...n) => { const v = pick(r, ...n); return RE.time.test(v) ? v : null; };
+    const day  = (...n) => { const v = pick(r, ...n); return /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null; };
+    const dep = time('dep', 'std', 'departure'), arr = time('arr', 'sta', 'arrival');
+    const depDate = day('depdate');
     out.flights.push({
-      date, arrDate: date, flightNo: String(pick(r, 'flightno', 'flight', 'flight_no', 'vlucht') || 'N/A').toUpperCase(),
-      from, to, dep: pick(r, 'dep', 'std', 'departure'), arr: pick(r, 'arr', 'sta', 'arrival'),
+      date, ...(depDate ? { depDate } : {}), owners,
+      arrDate: day('arrdate') || (dep && arr && arr < dep ? iso(addDays(parseIso(depDate || date), 1)) : date), flightNo: String(pick(r, 'flightno', 'flight', 'flight_no', 'vlucht') || 'N/A').toUpperCase(),
+      from, to, dep, arr,
       ci: pick(r, 'ci', 'checkin'), co: pick(r, 'co', 'checkout'), ac: pick(r, 'ac', 'aircraft'),
       tags: [], passive: String(pick(r, 'passive') || '').toLowerCase() === 'true', crew: [...new Set(keys)], note: null,
     });
@@ -863,7 +887,7 @@ const routeKey = (a, b) => (a < b ? `${a}-${b}` : `${b}-${a}`);
 
 async function importFiles(fileList) {
   const log = $('#importLog');
-  log.hidden = false; log.innerHTML = '';
+  log.hidden = false;
   const line = (cls, html) => { const p = el('div', cls); p.innerHTML = html; log.appendChild(p); return p; };
 
   const [existingFlights, existingDuties, existingPeople] = await Promise.all(
@@ -886,8 +910,10 @@ async function importFiles(fileList) {
       } else {
         const text = await readText(file);
         barIn.style.width = '100%';
-        parsed = /^\s*[[{]/.test(text) || /[,;]/.test(text.split('\n')[0] || '')
-          ? (/^\s*[[{]/.test(text) || /(^|[,;])\s*(from|orig|origin)\s*([,;]|$)/i.test(text.split('\n')[0] || '')
+        parsed = /<table[\s>]/i.test(text) || TXT_LEG.test(text.split(/\r?\n/)[0])
+          ? parseTabular(text, file.name)
+          : /^\s*[[{]/.test(text) || /[,;]/.test(text.split('\n')[0] || '')
+          ? (/^\s*[[{]/.test(text) || /(^|[,;])\s*"?(from|orig|origin)"?\s*([,;]|$)/i.test(text.split('\n')[0] || '')
               ? parseTabular(text, file.name)
               : parseRoster(text.split(/\r?\n/)))
           : parseRoster(text.split(/\r?\n/));
@@ -918,14 +944,14 @@ async function importFiles(fileList) {
         if (rec) {
           rec.crew    = [...new Set([...(rec.crew || []), ...(f.crew || [])])];
           rec.sources = [...new Set([...(rec.sources || []), file.name])];
-          rec.owners  = [...new Set([...(rec.owners || []), ...(parsed.ownerKey ? [parsed.ownerKey] : [])])];
+          rec.owners  = [...new Set([...(rec.owners || []), ...(parsed.ownerKey ? [parsed.ownerKey] : f.owners || [])])];
           rec.note    = rec.note || f.note;
           merged++;
         } else {
           fMap.set(id, {
             ...f, id, km,
             route: (f.from && f.to) ? routeKey(f.from, f.to) : null,
-            owners: parsed.ownerKey ? [parsed.ownerKey] : [],
+            owners: parsed.ownerKey ? [parsed.ownerKey] : f.owners || [],
             sources: [file.name],
           });
           neu++;
@@ -980,7 +1006,8 @@ async function importFiles(fileList) {
   /* A note imported before its roster had nothing to attach to. Now that these
      activities exist, look at everything still unlinked and match what fits. */
   const relinked = await applyRelink();
-  const blocks = [...log.querySelectorAll('[data-file]')];
+  const blocks = [...log.querySelectorAll('[data-file]')].filter(x => !x.dataset.done);
+  blocks.forEach(x => { x.dataset.done = '1'; });
   if (relinked.linked) {
     /* With one roster in hand the matches belong to it. With several there is
        no honest way to attribute them, so they are stated once. */
@@ -1006,6 +1033,7 @@ const S = {
   filter: { from: null, to: null, crew: [], passive: true },
   overlap: { crew: [], from: null, to: null },
   view: 'map', selectedRoute: null, tiles: false, labels: true,
+  mapYear: null,                // null: every year
   routeSort: 'count', flightLimit: 200, hoursMode: 'month', flightKind: 'flights',
   codeOverrides: {},            // code -> true/false, only where the user disagrees
 };
@@ -1336,11 +1364,15 @@ function initMap() {
   map.attributionControl.setPrefix('');
   map.attributionControl.addAttribution('Coastlines: Natural Earth · Airports: OurAirports');
   map.on('click', () => selectRoute(null));
-  map.on('zoomend', drawLabels);
+  map.on('zoomend', () => { styleRoutes(); drawLabels(); });
   applyTiles();
 }
 
 function applyTiles() {
+  /* Vector map: quarter steps, so the framing fits the routes closely. Tiles
+     are images made for whole zoom levels and blur in between. */
+  map.options.zoomSnap = S.tiles ? 1 : 0.25;
+  if (S.tiles) map.setZoom(Math.round(map.getZoom()), { animate: false });
   /* Tiles live in Leaflet's tilePane, always beneath the overlay pane the
      bundled world sits in — so the vector base has to step aside for them. */
   if (layers.base) {
@@ -1363,9 +1395,72 @@ function applyTiles() {
 
 let routeCache = [], apCache = [];
 
+/** The filtered legs, up to the year on the map's slider. */
+const mapLegs = () => filtered().filter(f => !S.mapYear || f.date.slice(0, 4) <= S.mapYear);
+
+/* Colour carries the frequency. Width only hints at it, and stays thin when
+   zoomed out so routes sharing a corridor remain separate lines. */
+function routeStyle(r) {
+  const sel = S.selectedRoute === r.key, bin = seqBin(r.count);
+  const k = clamp((map.getZoom() - 1.5) / 3.5, 0.6, 1.6);
+  return {
+    color: sel ? C.sel : SEQ[bin],
+    weight: sel ? 3.4 : (0.8 + (bin / 5) * 1.2) * k,
+    opacity: sel ? 1 : 0.5 + (bin / 5) * 0.45,
+  };
+}
+let routeLines = [];                                    // [polyline, route]
+const styleRoutes = () => routeLines.forEach(([line, r]) => line.setStyle(routeStyle(r)));
+
+/* ── year slider ──────────────────────────────────────────────────────────── */
+
+let yearTimer = null;
+const mapYears = () => [...new Set(filtered().map(f => f.date.slice(0, 4)))].sort();
+
+function syncYearSlider() {
+  const years = mapYears(), range = $('#yearRange');
+  if (S.mapYear && !years.includes(S.mapYear)) S.mapYear = null;
+  $('#yearBar').hidden = years.length < 2;
+  if (years.length < 2) { S.mapYear = null; return stopYears(); }
+  range.max = years.length - 1;
+  range.value = S.mapYear ? years.indexOf(S.mapYear) : years.length - 1;
+  const text = S.mapYear ? (S.mapYear === years[0] ? years[0] : `${years[0]}–${S.mapYear}`) : 'All years';
+  $('#yearLabel').textContent = text;
+  range.setAttribute('aria-valuetext', text);
+}
+function setMapYear(i) {
+  const years = mapYears();
+  S.mapYear = i >= years.length - 1 ? null : years[i];
+  if (S.selectedRoute) S.selectedRoute = null;
+  hideSheet();
+  drawMap(false);
+}
+function stopYears() {
+  clearInterval(yearTimer); yearTimer = null;
+  $('#btnYears').classList.remove('is-playing');
+  $('#btnYears').setAttribute('aria-label', 'Play the years');
+}
+function playYears() {
+  if (yearTimer) return stopYears();
+  let i = S.mapYear ? mapYears().indexOf(S.mapYear) : 0;
+  $('#btnYears').classList.add('is-playing');
+  $('#btnYears').setAttribute('aria-label', 'Pause');
+  setMapYear(i);
+  yearTimer = setInterval(() => {
+    setMapYear(++i);
+    if (!S.mapYear) stopYears();
+  }, 1000);
+}
+/** Coming from a list, which covers every year, the map must too. */
+function showAllYears() {
+  stopYears();
+  if (S.mapYear) { S.mapYear = null; drawMap(false); }
+}
+
 function drawMap(fit = false) {
   if (!map) return;
-  const list = filtered();
+  syncYearSlider();
+  const list = mapLegs();
   routeCache = aggregateRoutes(list).sort((a, b) => a.count - b.count);
   apCache = aggregateAirports(list);
 
@@ -1374,17 +1469,11 @@ function drawMap(fit = false) {
   const maxCount = routeCache.reduce((m, r) => Math.max(m, r.count), 1);
   const maxVisit = apCache.reduce((m, a) => Math.max(m, a.visits), 1);
 
+  routeLines = [];
   for (const r of routeCache) {
-    const sel = S.selectedRoute === r.key;
-    const bin = seqBin(r.count);
-    const style = {
-      color: sel ? C.sel : SEQ[bin],
-      weight: sel ? 3.4 : 1.2 + (bin / 5) * 2.2,
-      opacity: sel ? 1 : 0.5 + (bin / 5) * 0.45,
-      lineCap: 'round', interactive: false,
-    };
+    const style = { ...routeStyle(r), lineCap: 'round', interactive: false };
     for (const seg of gcSegments(apPos(r.a), apPos(r.b))) {
-      L.polyline(seg, style).addTo(layers.routes);
+      routeLines.push([L.polyline(seg, style).addTo(layers.routes), r]);
       L.polyline(seg, { color: '#fff', weight: 22, opacity: 0, interactive: true })
         .on('click', ev => { L.DomEvent.stop(ev); selectRoute(r.key); })
         .addTo(layers.hits);
@@ -1394,7 +1483,7 @@ function drawMap(fit = false) {
   for (const a of apCache) {
     const sel = S.selectedRoute && S.selectedRoute.split('-').includes(a.code);
     L.circleMarker(apPos(a.code), {
-      radius: 2.6 + Math.sqrt(a.visits / maxVisit) * 6,
+      radius: apRadius(a, maxVisit),
       /* Selected endpoints invert (white fill, thick navy ring) rather than
          changing hue — readable with any colour-vision deficiency. */
       color: sel ? C.sel : C.apRing,
@@ -1419,23 +1508,50 @@ function drawMap(fit = false) {
 
   if (fit && apCache.length) {
     const b = L.latLngBounds(apCache.map(a => apPos(a.code)));
-    map.fitBounds(b, { padding: [40, 70], maxZoom: 7, animate: false });
+    /* Clear of the controls: measured, since the strips below vary in height. */
+    const box = map.getContainer().getBoundingClientRect();
+    const low = ($('#yearBar').hidden ? $('#mapStats') : $('#yearBar')).getBoundingClientRect().top;
+    map.fitBounds(b, { paddingTopLeft: [36, 28], paddingBottomRight: [36, Math.max(28, box.bottom - low + 16)], maxZoom: 7, animate: false });
   }
 }
 
+const apRadius = (a, maxVisit) => 2.6 + Math.sqrt(a.visits / maxVisit) * 6;
+
+/* Busiest airport first, each label takes the nearest free spot around its dot.
+   Hubs may move further out, because they sit close together; any other label
+   that finds no room waits until the map is zoomed in. */
 function drawLabels() {
   if (!map) return;
   layers.labels.clearLayers();
-  if (!S.labels) return;
-  const z = map.getZoom();
+  if (!S.labels || !apCache.length) return;
   const maxVisit = apCache.reduce((m, a) => Math.max(m, a.visits), 1);
-  for (const a of apCache) {
-    const hub = a.visits > maxVisit * 0.12;
-    if (!hub && z < 5) continue;
-    if (!hub && a.visits < 3 && z < 6) continue;
-    L.marker(apPos(a.code), {
+  const ends = S.selectedRoute ? S.selectedRoute.split('-') : [];
+  const H = 14, taken = [];
+  const all = apCache.map(a => ({
+    a, p: map.latLngToLayerPoint(apPos(a.code)), r: apRadius(a, maxVisit),
+    hub: a.visits > maxVisit * 0.12, sel: ends.includes(a.code),
+  })).sort((x, y) => y.sel - x.sel || y.a.visits - x.a.visits);
+  const hits = (x, y, w, self) =>
+    taken.some(t => x < t.x + t.w && x + w > t.x && y < t.y + H && y + H > t.y) ||
+    all.some(o => o !== self && x < o.p.x + o.r && x + w > o.p.x - o.r && y < o.p.y + o.r && y + H > o.p.y - o.r);
+
+  for (const o of all) {
+    const must = o.hub || o.sel, w = must ? 30 : 27;
+    let spot = null;
+    for (const gap of must ? [3, 9, 16, 24] : [3]) {
+      const d = o.r + gap;
+      spot = [[d, -H / 2], [-d - w, -H / 2], [-w / 2, -d - H], [-w / 2, d],
+              [d * .7, -d * .7 - H], [d * .7, d * .7], [-d * .7 - w, -d * .7 - H], [-d * .7 - w, d * .7]]
+        .find(([x, y]) => !hits(o.p.x + x, o.p.y + y, w, o));
+      if (spot) break;
+    }
+    if (!spot && o.sel) spot = [o.r + 3, -H / 2];        // the chosen route is always named
+    if (!spot) continue;
+    taken.push({ x: o.p.x + spot[0], y: o.p.y + spot[1], w });
+    L.marker(apPos(o.a.code), {
       interactive: false,
-      icon: L.divIcon({ className: '', html: `<div class="ap-label${hub ? ' is-hub' : ''}">${a.code}</div>`, iconSize: [0, 0], iconAnchor: [-6, 6] }),
+      icon: L.divIcon({ className: '', html: `<div class="ap-label${must ? ' is-hub' : ''}" style="width:${w}px">${esc(o.a.code)}</div>`,
+        iconSize: [0, 0], iconAnchor: [-spot[0], -spot[1]] }),
     }).addTo(layers.labels);
   }
 }
@@ -1660,7 +1776,7 @@ function dragToDismiss(el, { onDismiss, handle, scroller }) {
 }
 
 function showRouteSheet(key) {
-  const r = routeCache.find(x => x.key === key) || aggregateRoutes(filtered()).find(x => x.key === key);
+  const r = routeCache.find(x => x.key === key) || aggregateRoutes(mapLegs()).find(x => x.key === key);
   if (!r) return hideSheet();
   const dirs = [...r.dirs.entries()].sort((a, b) => b[1] - a[1])
     .map(([d, n]) => `<div class="kv"><span>${esc(d.replace('→', ' → '))}</span><b>${fmtInt(n)}</b></div>`).join('');
@@ -1683,7 +1799,7 @@ function showRouteSheet(key) {
 }
 
 function showAirportSheet(code) {
-  const list = filtered();
+  const list = mapLegs();
   const a = aggregateAirports(list).find(x => x.code === code);
   if (!a) return;
   const routes = aggregateRoutes(list).filter(r => r.a === code || r.b === code)
@@ -1863,7 +1979,93 @@ function renderFlights() {
   more.textContent = `Show more (${fmtInt(total - shown)} left)`;
 }
 
+/* ── EASA limits (ORO.FTL.210) ──────────────────────────────────────────── */
+/* Flight time counts operating sectors only; duty counts everything the Hours
+   tab counts. `days` is a rolling window; `span` a calendar one. */
+const LIMITS = [
+  { kind: 'flight', max: 100,  days: 28,      label: '28 days' },
+  { kind: 'flight', max: 900,  span: 'year',  label: 'Calendar year' },
+  { kind: 'flight', max: 1000, span: 'months', label: '12 calendar months' },
+  { kind: 'duty',   max: 60,   days: 7,       label: '7 days' },
+  { kind: 'duty',   max: 110,  days: 14,      label: '14 days' },
+  { kind: 'duty',   max: 190,  days: 28,      label: '28 days' },
+];
+const isPositioning = f => f.passive || (f.tags || []).some(t => t === 'P' || t === 'D');
+const windowStart = (l, end) => {
+  if (l.days) return iso(addDays(parseIso(end), 1 - l.days));
+  if (l.span === 'year') return end.slice(0, 4) + '-01-01';
+  const [y, m] = end.split('-').map(Number);
+  return iso(utc(y, m - 12, 1));                         // this month and the eleven before
+};
+
+/** @returns {{end, rows, gaps}} every limit at `end`, with the highest on record */
+function limitUsage(legs, duties, today) {
+  const days = dutyDays(legs, duties).reverse();          // oldest first
+  if (!days.length) return null;
+  const list = days.map(d => {
+    const op = d.legs.filter(f => !isPositioning(f)), timed = op.map(legBlock);
+    return { date: d.date, flight: timed.reduce((n, b) => n + (b || 0), 0), duty: d.dutyMin || 0,
+      flightGap: timed.some(b => b == null), dutyGap: d.dutyMin == null };
+  });
+  /* Up to today while the roster reaches that far, else to its last day: a
+     window running past the data would look reassuringly empty. */
+  const last = [...legs, ...duties].reduce((m, x) => (x.date > m ? x.date : m), '');
+  const first = [...legs, ...duties].reduce((m, x) => (x.date < m ? x.date : m), last);
+  const end = last < today ? last : today < first ? first : today;
+  const rows = LIMITS.map(l => {
+    const from = windowStart(l, end), inWin = list.filter(d => inRange(d.date, from, end));
+    let lo = 0, sum = 0, peak = 0, peakEnd = null;
+    for (const d of list) {
+      sum += d[l.kind];
+      const s = windowStart(l, d.date);
+      while (list[lo].date < s) sum -= list[lo++][l.kind];
+      if (sum > peak) { peak = sum; peakEnd = d.date; }
+    }
+    return { ...l, from, used: inWin.reduce((n, d) => n + d[l.kind], 0), peak, peakEnd,
+      partial: from < first, gaps: inWin.filter(d => d[l.kind + 'Gap']).length };
+  });
+  return { end, rows };
+}
+
+function renderLimits() {
+  const box = $('#limitsPane');
+  /* Limits belong to one person, so several rosters are never added up. */
+  const owners = [...S.people.values()].filter(p => p.isOwner).sort((a, b) => a.name.localeCompare(b.name));
+  if (!owners.some(p => p.key === S.limitOwner)) S.limitOwner = owners.length ? owners[0].key : null;
+  const mine = x => {
+    const o = (x.owners || []).map(alias);
+    return owners.length < 2 ? true : o.includes(S.limitOwner);
+  };
+  const now = new Date();
+  const u = limitUsage(S.flights.filter(mine), S.duties.filter(mine), iso(utc(now.getFullYear(), now.getMonth(), now.getDate())));
+  const chips = owners.length > 1 ? `<div class="quickrange">${owners.map(p =>
+    `<button data-limit-owner="${esc(p.key)}" class="${p.key === S.limitOwner ? 'is-on' : ''}">${esc(p.name)}</button>`).join('')}</div>` : '';
+  if (!u) { box.innerHTML = chips + '<div class="nothing">No duty days to measure yet.</div>'; return; }
+
+  const row = r => {
+    const max = r.max * 60, pct = r.used / max * 100;
+    const state = r.used > max ? '<span class="tag over">over</span>' : pct >= 90 ? '<span class="tag near">close</span>' : '';
+    return `<div class="row-item limit"><div class="row-main">
+      <div class="row-title">${r.label} ${state}</div>
+      <div class="row-sub">from ${esc(fmtShort(r.from))}${r.partial ? ' · roster starts later' : ''}${r.gaps ? ` · ${r.gaps} day${r.gaps === 1 ? '' : 's'} without a time` : ''}</div>
+      <div class="freqbar"><i style="width:${clamp(pct, 0, 100).toFixed(1)}%"></i></div>
+      <div class="row-sub">${r.peakEnd ? `Highest ${fmtHM(r.peak)}, up to ${esc(fmtShort(r.peakEnd))}` : 'Nothing recorded'}</div>
+    </div><div class="row-num">${fmtHM(r.used)}<small>of ${fmtInt(r.max)} h</small></div></div>`;
+  };
+  box.innerHTML = chips +
+    `<p class="hint">Up to <b>${esc(fmtDay(u.end))}</b>. The filters do not apply here.</p>
+    <h2 class="section-h">Flight time</h2><div class="list">${u.rows.filter(r => r.kind === 'flight').map(row).join('')}</div>
+    <h2 class="section-h">Duty time</h2><div class="list">${u.rows.filter(r => r.kind === 'duty').map(row).join('')}</div>
+    <p class="hint limits-note"><b>A guide, not a legal check.</b> The maximums are those of EASA ORO.FTL.210; your own agreement may be stricter.
+    Only imported rosters count, and a duty past midnight counts on the day it began. Positioning is left out of flight time.
+    Standby counts in full here, while the official count for standby at home can be lower.</p>`;
+}
+
 function renderHours() {
+  const limits = S.hoursMode === 'limits';
+  $('#limitsPane').hidden = !limits;
+  for (const id of ['#hoursStats', '#hoursList', '#hoursNote']) $(id).hidden = limits;
+  if (limits) return renderLimits();
   const legs = filtered();
   const days = dutyDays(legs, filteredDuties());
   const periods = groupPeriods(days, S.hoursMode);
@@ -2076,6 +2278,7 @@ function renderData() {
   $('#dbPeople').textContent  = fmtInt(S.people.size);
   $('#dbNotes').textContent   = fmtInt(S.notes.length);
   renderNoteFolderCard();
+  renderBackupStatus();
   if (navigator.storage && navigator.storage.estimate) {
     navigator.storage.estimate().then(e => {
       $('#dbSize').textContent = e.usage ? (e.usage / 1048576).toFixed(1) + ' MB' : '—';
@@ -2177,7 +2380,7 @@ function switchView(name) {
   $$('#tabbar button').forEach(b => b.classList.toggle('is-active', b.dataset.view === name));
   $('#viewTitle').textContent = { map:'Map', routes:'Routes', flights:'Flights', hours:'Hours', crew:'Crew', notes:'Notes', data:'Data' }[name];
   if (name === 'map' && map) setTimeout(() => map.invalidateSize(), 60);
-  if (name !== 'map') hideSheet();
+  if (name !== 'map') { stopYears(); hideSheet(); }
 }
 
 function wireEvents() {
@@ -2222,6 +2425,8 @@ function wireEvents() {
   wireSuggest('#fCrewSearch', '#fCrewSuggest', addFilterCrew, () => S.filter.crew);
 
   /* map controls */
+  $('#yearRange').addEventListener('input', e => { stopYears(); setMapYear(+e.target.value); });
+  $('#btnYears').addEventListener('click', playYears);
   $('#btnFit').addEventListener('click', () => drawMap(true));
   $('#btnTiles').addEventListener('click', () => { S.tiles = !S.tiles; applyTiles(); saveUi(); toast(S.tiles ? 'Online tiles on' : 'Offline vector map'); });
   $('#btnLabels').addEventListener('click', () => { S.labels = !S.labels; applyTiles(); drawLabels(); saveUi(); });
@@ -2255,6 +2460,10 @@ function wireEvents() {
     await metaSet('codeOverrides', S.codeOverrides);
     renderHours();
     toast(S.codeOverrides[code] ? `${code} counts as duty` : `${code} no longer counts as duty`);
+  });
+  $('#limitsPane').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-limit-owner]'); if (!b) return;
+    S.limitOwner = b.dataset.limitOwner; renderLimits();
   });
   $('#hoursMode').addEventListener('click', ev => {
     const b = ev.target.closest('[data-hmode]'); if (!b) return;
@@ -2313,6 +2522,7 @@ function wireEvents() {
     ev.target.value = '';
     if (files.length) await importAny(files);
   });
+  $('#btnBackup').addEventListener('click', backupNow);
   $('#btnDeleteRoster').addEventListener('click', () => wipe('roster'));
   $('#btnDeleteNotes').addEventListener('click',  () => wipe('notes'));
   $('#btnDeleteAll').addEventListener('click',    () => wipe('all'));
@@ -2340,14 +2550,14 @@ function wireEvents() {
     const route = ev.target.closest('[data-route]');
     if (route) {
       const fromList = S.view !== 'map';
-      if (fromList) switchView('map');
+      if (fromList) { showAllYears(); switchView('map'); }
       selectRoute(route.dataset.route, fromList);
       renderRoutes();
       return;
     }
 
     const ap = ev.target.closest('[data-airport]');
-    if (ap) { showAirportSheet(ap.dataset.airport); switchView('map'); return; }
+    if (ap) { if (S.view !== 'map') showAllYears(); showAirportSheet(ap.dataset.airport); switchView('map'); return; }
 
     const per = ev.target.closest('[data-person]');
     if (per) { showPersonSheet(per.dataset.person); return; }
@@ -2586,7 +2796,7 @@ async function writeOut(name, text, mime) {
       const w = await fh.createWritable();
       await w.write(text); await w.close();
       toast(`Saved ${name} to “${dir.name}”`);
-      return;
+      return true;
     } catch (e) { console.warn('[notes] folder write failed, offering a download', e); }
   }
   /* Share the file and NOTHING else. Given a `title` or `text` alongside it,
@@ -2597,8 +2807,8 @@ async function writeOut(name, text, mime) {
      knows what it is holding. */
   const file = new File([text], name, { type: mime });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file] }); return; }
-    catch (e) { if (e.name === 'AbortError') return; }
+    try { await navigator.share({ files: [file] }); return true; }
+    catch (e) { if (e.name === 'AbortError') return false; }
   }
   /* The download link does NOT. Given a text/* blob, Safari decides it knows
      better and appends .txt to the name — so a CSV arrives as .csv.txt. An
@@ -2611,6 +2821,7 @@ async function writeOut(name, text, mime) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   toast(`Exported ${name}`);
+  return true;
 }
 
 /* ── export ─────────────────────────────────────────────────────────────── */
@@ -2662,7 +2873,7 @@ ${rows.map(r => `<article data-id="${esc(r.id)}" data-date="${esc(r.date)}" data
 
 /* ── import ─────────────────────────────────────────────────────────────── */
 
-function parseCsvRows(text) {
+function parseCsvRows(text, delim = ',') {
   const rows = []; let row = [], cell = '', q = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
@@ -2671,7 +2882,7 @@ function parseCsvRows(text) {
       else if (c === '"') q = false;
       else cell += c;
     } else if (c === '"') q = true;
-    else if (c === ',') { row.push(cell); cell = ''; }
+    else if (c === delim) { row.push(cell); cell = ''; }
     else if (c === '\n') { row.push(cell); rows.push(row); row = []; cell = ''; }
     else if (c !== '\r') cell += c;
   }
@@ -2752,7 +2963,7 @@ function linkNotes(parsed) {
 
 async function importNotesFiles(fileList) {
   const log = $('#importLog');
-  log.hidden = false; log.innerHTML = '';
+  log.hidden = false;
   let added = 0, linked = 0, skipped = 0;
   const existing = new Set(S.notes.map(n => `${n.ref.date}|${n.ref.ident}|${n.text}`));
   const batch = [];
@@ -2917,15 +3128,18 @@ function renderNotes() {
 const IO_FORMATS = ['html', 'txt', 'json', 'csv'];
 const IO_MIME = { html: 'text/html', txt: 'text/plain', json: 'application/json', csv: 'text/csv' };
 
-/** Roster or notes? Decided from content, so either can arrive through Import. */
+/** Backup, roster or notes? Decided from content, so any can arrive through
+ *  Import. Needs the whole text: JSON cut short does not parse. */
 function detectFileKind(name, head) {
   if (/\.pdf$/i.test(name)) return 'roster';
   const t = (head || '').trimStart();
   if (/^[[{]/.test(t)) {
     try {
       const j = JSON.parse(t);
-      if (j && (j.kind === 'notes' || Array.isArray(j.notes))) return 'notes';
-      if (j && (Array.isArray(j.flights) || Array.isArray(j))) return 'roster';
+      /* A backup, or a roster JSON export, which has the same shape inside. */
+      if (j.kind === 'backup' || (j.app === 'transavia-roster' && Array.isArray(j.flights))) return 'backup';
+      if (j.kind === 'notes' || Array.isArray(j.notes)) return 'notes';
+      return 'roster';
     } catch { /* fall through to the text sniffing below */ }
   }
   if (/<article[\s>]/i.test(t)) return 'notes';
@@ -2957,11 +3171,13 @@ async function applyRelink() {
 
 /* ── roster exports, in the same four formats as notes ──────────────────── */
 
-const ROSTER_COLS = ['date', 'flightNo', 'from', 'to', 'dep', 'arr', 'ci', 'co', 'ac', 'km', 'crew'];
+const ROSTER_COLS = ['date', 'flightNo', 'from', 'to', 'dep', 'arr', 'ci', 'co', 'ac', 'km', 'crew', 'depDate', 'arrDate', 'passive', 'owner'];
 const rosterRow = f => ({
   date: f.date, flightNo: f.flightNo, from: f.from, to: f.to || '',
   dep: f.dep || '', arr: f.arr || '', ci: f.ci || '', co: f.co || '',
   ac: f.ac || '', km: f.km || '', crew: (f.crew || []).map(personName).join('; '),
+  depDate: f.depDate || '', arrDate: f.arrDate || '', passive: f.passive ? 'true' : '',
+  owner: (f.owners || []).map(personName).join('; '),
 });
 
 function exportRoster(fmt) {
@@ -2982,7 +3198,7 @@ function exportRoster(fmt) {
   if (fmt === 'txt') {
     return rows.map(r =>
       `${r.date} ${r.dep || '--:--'}-${r.arr || '--:--'} ${r.flightNo} ${r.from}->${r.to}` +
-      `${r.ac ? ' ' + r.ac : ''}${r.km ? ' ' + r.km + 'km' : ''}${r.crew ? '\n  crew: ' + r.crew : ''}`).join('\n');
+      `${r.ac ? ' ' + r.ac : ''}${r.km ? ' ' + r.km + 'km' : ''}${r.passive ? ' pax' : ''}${r.crew ? '\n  crew: ' + r.crew : ''}${r.owner ? '\n  owner: ' + r.owner : ''}`).join('\n');
   }
   const sum = summarise(S.flights);
   return `<!DOCTYPE html>
@@ -3016,15 +3232,108 @@ async function exportTo(what, fmt) {
 /* ── the single importer ────────────────────────────────────────────────── */
 
 async function importAny(fileList) {
-  const rosters = [], notes = [];
+  const log = $('#importLog');
+  log.innerHTML = '';
+  const kinds = { backup: [], roster: [], notes: [] };
   for (const file of fileList) {
-    let head = '';
-    if (!/\.pdf$/i.test(file.name)) head = await readText(file.slice(0, 4096));
-    (detectFileKind(file.name, head) === 'notes' ? notes : rosters).push(file);
+    const text = /\.pdf$/i.test(file.name) ? '' : await readText(file);
+    kinds[detectFileKind(file.name, text)].push(file);
   }
-  if (rosters.length) await importFiles(rosters);
-  if (notes.length)   await importNotesFiles(notes);
-  if (!rosters.length && !notes.length) toast('Nothing recognised in those files');
+  for (const file of kinds.backup) await restoreBackup(file);
+  if (kinds.roster.length) await importFiles(kinds.roster);
+  if (kinds.notes.length)  await importNotesFiles(kinds.notes);
+}
+
+/* ── 18. full backup and restore ────────────────────────────────────────── */
+/* Everything the app cannot rebuild, exactly as stored: legs, ground duties,
+   people, notes, the import list, merged names and duty-code choices. The notes
+   folder is left out, because its permission belongs to one device. */
+
+const BACKUP_STORES = ['flights', 'duties', 'people', 'sources', 'notes'];
+
+async function exportBackup() {
+  const out = { app: 'transavia-roster', kind: 'backup', format: 1, version: APP_VERSION, exported: new Date().toISOString() };
+  for (const n of BACKUP_STORES) out[n] = await getAll(n);
+  out.aliases = await metaGet('aliases', {});
+  out.codeOverrides = await metaGet('codeOverrides', {});
+  return JSON.stringify(out);
+}
+
+async function backupNow() {
+  const saved = await writeOut(`transavia-backup-${iso(new Date())}.json`, await exportBackup(), IO_MIME.json);
+  if (!saved) return;
+  await metaSet('lastBackup', Date.now());
+  renderBackupStatus();
+}
+
+function renderBackupStatus() {
+  metaGet('lastBackup', null).then(ts => {
+    $('#backupStatus').textContent = ts
+      ? `Last backup: ${fmtShort(iso(new Date(ts)))}.` : 'No backup made on this device yet.';
+  });
+}
+
+/** Add a backup to what is on the device. Nothing already here is removed. */
+async function restoreBackup(file) {
+  const log = $('#importLog');
+  log.hidden = false;
+  const box = el('div'); log.appendChild(box);
+  try {
+    const j = JSON.parse(await readText(file));
+    if (j.format > 1) throw new Error('This backup was made by a newer version of the app. Update the app first.');
+    const list = (n, ok) => (Array.isArray(j[n]) ? j[n] : []).filter(x => x && ok(x));
+    const dated = x => typeof x.id === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date);
+    const inc = {
+      flights: list('flights', x => dated(x) && x.flightNo), duties: list('duties', x => dated(x) && x.code),
+      people:  list('people', x => x.key && x.name),         sources: list('sources', x => x.id),
+      notes:   list('notes', x => x.id && x.ref && x.ref.date && typeof x.text === 'string'),
+    };
+    const here = {};
+    for (const n of BACKUP_STORES) here[n] = new Map((await getAll(n)).map(x => [n === 'people' ? x.key : x.id, x]));
+    const union = (a, b) => [...new Set([...(a || []), ...(b || [])])];
+    const fresh = { flights: 0, duties: 0, people: 0, sources: 0, notes: 0 };
+
+    for (const n of BACKUP_STORES) for (const x of inc[n]) {
+      const id = n === 'people' ? x.key : x.id, old = here[n].get(id);
+      if (!old) { here[n].set(id, x); fresh[n]++; continue; }
+      if (n === 'flights') here[n].set(id, { ...x, ...old, crew: union(old.crew, x.crew),
+        owners: union(old.owners, x.owners), sources: union(old.sources, x.sources), note: old.note || x.note });
+      else if (n === 'people') here[n].set(id, { ...old, isOwner: !!(old.isOwner || x.isOwner), tags: union(old.tags, x.tags) });
+      else if (n === 'notes' && (x.updated || 0) > (old.updated || 0)) here[n].set(id, x);
+    }
+
+    /* Merged names from both sides. Each is followed to its end first, so two
+       opposite merges can never point at each other and hide both people. */
+    const aliases = { ...(await metaGet('aliases', {})) };
+    const end = k => { const seen = new Set(); while (aliases[k] && !seen.has(k)) { seen.add(k); k = aliases[k]; } return k; };
+    for (const [from, to] of Object.entries(j.aliases || {})) {
+      const target = end(to);
+      if (aliases[from] || target === from) continue;
+      for (const k of Object.keys(aliases)) if (aliases[k] === from) aliases[k] = target;
+      aliases[from] = target;
+    }
+    const codeOverrides = { ...(j.codeOverrides || {}), ...(await metaGet('codeOverrides', {})) };
+
+    /* One transaction: the restore lands whole or not at all. */
+    const t = tx([...BACKUP_STORES, 'meta'], 'readwrite'), done = idbDone(t);
+    for (const n of BACKUP_STORES) for (const x of here[n].values()) t.objectStore(n).put(x);
+    t.objectStore('meta').put({ k: 'aliases', v: aliases });
+    t.objectStore('meta').put({ k: 'codeOverrides', v: codeOverrides });
+    await done;
+
+    await loadData();
+    await applyRelink();
+    await mirrorNotesToFolder();
+    refreshAll();
+    drawMap(true);
+    box.innerHTML = `<b>${esc(file.name)}</b><br><span class="ok">✓ Restored</span> ` +
+      `${fmtInt(fresh.flights)} flights · ${fmtInt(fresh.duties)} ground duties · ${fmtInt(fresh.people)} people · ${fmtInt(fresh.notes)} notes` +
+      `<br>Anything already on this device was kept.`;
+    toast('Backup restored');
+  } catch (err) {
+    console.error(err);
+    box.innerHTML = `<b>${esc(file.name)}</b><br><span class="err">✗ ${esc(err.message || String(err))}</span>`;
+  }
 }
 
 /* ── 15. boot ───────────────────────────────────────────────────────────── */
@@ -3033,7 +3342,7 @@ async function importAny(fileList) {
    VERSION in sw.js in step: the service worker cannot import, and its cache
    name is what makes installed copies pick a release up. CHANGELOG.md lists
    both against each entry. */
-const APP_VERSION = '0.15.1-beta';
+const APP_VERSION = '0.16.0-beta';
 
 async function boot() {
   try {

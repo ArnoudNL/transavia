@@ -203,7 +203,7 @@ em{font-style:normal;font-weight:var(--w-bold)}
 .ap-label{
   font-size:11px;line-height:14px;font-weight:var(--w-bold);color:var(--text-secondary);
   text-shadow:0 0 3px #fff,0 0 3px #fff,0 0 6px #fff,0 0 6px #fff;
-  white-space:nowrap;pointer-events:none
+  white-space:nowrap;pointer-events:none;text-align:center
 }
 .ap-label.is-hub{color:var(--navy);font-size:12px}
 
@@ -226,6 +226,25 @@ em{font-style:normal;font-weight:var(--w-bold)}
 .legend-ramp{height:8px;border-radius:var(--r-1);margin:8px 0 5px;
   background:linear-gradient(90deg,var(--seq-1),var(--seq-2),var(--seq-3),var(--seq-4),var(--seq-5),var(--seq-6))}
 .legend-ends{display:flex;justify-content:space-between;font-size:12px;line-height:16px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+
+/* year slider, just above the stat strip */
+.yearbar{
+  position:absolute;left:calc(14px + var(--safe-l));right:calc(14px + var(--safe-r));
+  bottom:calc(var(--tabbar-h) + var(--safe-b) + 92px);z-index:51;
+  display:flex;align-items:center;gap:10px;padding:4px 14px 4px 4px;
+  background:var(--canvas);border:1px solid var(--border-card);border-radius:var(--r-full);box-shadow:var(--shadow-sm);
+}
+.yearbar[hidden]{display:none}
+.yearbar button{width:40px;height:40px;flex:none;display:grid;place-items:center;color:var(--navy)}
+.yearbar svg{width:20px;height:20px}
+.yearbar .pause,.yearbar .is-playing .play{display:none}
+.yearbar .is-playing .pause{display:inline}
+.yearbar input{flex:1;min-width:0;height:40px;margin:0;background:none;appearance:none;-webkit-appearance:none}
+.yearbar input::-webkit-slider-runnable-track{height:6px;border-radius:var(--r-full);background:var(--surface-4)}
+.yearbar input::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:24px;margin-top:-9px;border-radius:50%;background:var(--green);border:3px solid #fff;box-shadow:var(--shadow-sm)}
+.yearbar input::-moz-range-track{height:6px;border-radius:var(--r-full);background:var(--surface-4)}
+.yearbar input::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--green);border:3px solid #fff}
+.yearbar span{min-width:76px;text-align:right;font-size:14px;line-height:20px;font-weight:var(--w-bold);font-variant-numeric:tabular-nums;color:var(--text-primary)}
 
 /* stat strip ------------------------------------------------------- */
 .statstrip{
@@ -537,3 +556,12 @@ input[type=date]{font-variant-numeric:tabular-nums}
 .export-label{font-size:14px;line-height:20px;font-weight:var(--w-bold);min-width:56px}
 .export-row .row-btns{margin-top:0;gap:8px}
 .export-row .btn-ghost{min-height:40px;padding:9px 16px;font-size:14px}
+
+/* ── limits and backup ───────────────────────────────────────────── */
+#hoursStats[hidden],#hoursList[hidden],#hoursNote[hidden]{display:none}
+.limit .row-sub{white-space:normal}
+.limit .freqbar{margin-bottom:6px}
+.limits-note{margin-top:16px}
+.tag.near{background:var(--surface-4);color:var(--text-primary)}
+.tag.over{background:var(--error);color:#fff}
+.backup-status{margin:12px 0 0}

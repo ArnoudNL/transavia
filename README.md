@@ -76,6 +76,11 @@ and CSV, one file per export. The HTML export doubles as the printable copy and
 repeats every field in `data-` attributes, so a round trip through it loses
 nothing.
 
+**Back up everything**, also on the Data tab, writes one JSON file with all of it:
+flights, ground duties, people, notes, merged names and duty-code choices. Import
+restores it by merging, so nothing already on the device is removed. Of the roster
+exports only JSON includes ground duties; CSV, TXT and HTML carry the flights.
+
 Matching runs whichever way round you import: notes restored before their roster
 sit unlinked until that roster arrives, and importing it re-checks them and
 reports how many attached.

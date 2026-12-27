@@ -63,6 +63,13 @@
       <div class="legend-ends"><span id="legendMin">1</span><span id="legendMax">1</span></div>
     </div>
 
+    <div class="yearbar" id="yearBar" hidden>
+      <button id="btnYears" aria-label="Play the years">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="play" d="M8 5l11 7-11 7z" fill="currentColor"/><path class="pause" d="M7 5h4v14H7zM13 5h4v14h-4z" fill="currentColor"/></svg>
+      </button>
+      <input type="range" id="yearRange" min="0" max="1" step="1" value="1" aria-label="Show flights up to this year">
+      <span id="yearLabel">All years</span>
+    </div>
     <div class="statstrip" id="mapStats"></div>
     <div class="empty" id="mapEmpty">
       <div class="empty-inner">
@@ -115,10 +122,12 @@
         <button data-hmode="week">Week</button>
         <button class="is-on" data-hmode="month">Month</button>
         <button data-hmode="year">Year</button>
+        <button data-hmode="limits">Limits</button>
       </div>
       <div class="statstrip inline" id="hoursStats"></div>
       <div id="hoursList" class="list"></div>
       <p class="hint" id="hoursNote"></p>
+      <div id="limitsPane" hidden></div>
     </div>
   </section>
 
@@ -186,9 +195,16 @@
         <div id="importLog" class="importlog" hidden></div>
       </div>
 
+      <h2 class="section-h">Backup</h2>
+      <div class="card">
+        <p class="hint">One file with everything: flights, ground duties, crew, notes and your own changes. To restore it, choose the file under Import. Nothing already on the device is removed.</p>
+        <button class="btn-primary" id="btnBackup">Back up everything</button>
+        <p class="hint backup-status" id="backupStatus"></p>
+      </div>
+
       <h2 class="section-h">Export</h2>
       <div class="card">
-        <p class="hint">One file per export, in the format you pick. Roster exports carry each leg with its crew; note exports carry each note with its activity.</p>
+        <p class="hint">One file per export, in the format you pick. Roster exports carry each leg with its crew; only JSON includes ground duties. Note exports carry each note with its activity.</p>
         <div class="export-row">
           <span class="export-label">Roster</span>
           <div class="row-btns">
